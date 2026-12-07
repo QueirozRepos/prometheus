@@ -4,6 +4,7 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -380,8 +381,79 @@ namespace PrometheusLauncher
             OnPortableAppClick(this, EventArgs.Empty);
         }
 
-        private string FindExistingTauriInstaller()
+        private string GetExpectedVersion()
         {
+            string[] candidates =
+            {
+                Path.Combine(_projectDir, "src-tauri", "tauri.conf.json"),
+                Path.Combine(_projectDir, "package.json")
+            };
+            foreach (var file in candidates)
+            {
+                try
+                {
+                    if (!File.Exists(file)) continue;
+                    var text = File.ReadAllText(file);
+                    var m = Regex.Match(text, "\"version\"\\s*:\\s*\"([^\"]+)\"");
+                    if (m.Success) return m.Groups[1].Value.Trim();
+                }
+                catch { }
+            }
+            return null;
+        }
+
+        private DateTime GetLatestSourceWriteUtc()
+        {
+            var latest = DateTime.MinValue;
+            string[] watchFiles =
+            {
+                Path.Combine(_projectDir, "package.json"),
+                Path.Combine(_projectDir, "index.html"),
+                Path.Combine(_projectDir, "src-tauri", "tauri.conf.json"),
+                Path.Combine(_projectDir, "src-tauri", "Cargo.toml")
+            };
+            foreach (var f in watchFiles)
+            {
+                try
+                {
+                    if (File.Exists(f))
+                    {
+                        var t = File.GetLastWriteTimeUtc(f);
+                        if (t > latest) latest = t;
+                    }
+                }
+                catch { }
+            }
+
+            string[] watchDirs =
+            {
+                Path.Combine(_projectDir, "src"),
+                Path.Combine(_projectDir, "src-tauri", "src")
+            };
+            foreach (var d in watchDirs)
+            {
+                try
+                {
+                    if (!Directory.Exists(d)) continue;
+                    foreach (var f in Directory.GetFiles(d, "*", SearchOption.AllDirectories))
+                    {
+                        var t = File.GetLastWriteTimeUtc(f);
+                        if (t > latest) latest = t;
+                    }
+                }
+                catch { }
+            }
+            return latest;
+        }
+
+        private string FindExistingTauriInstaller(out bool hasStaleInstaller)
+        {
+            hasStaleInstaller = false;
+            var expectedVer = GetExpectedVersion();
+            var latestSrcUtc = GetLatestSourceWriteUtc();
+            var setupPattern = string.IsNullOrEmpty(expectedVer) ? "*-setup.exe" : string.Format("*_{0}_*-setup.exe", expectedVer);
+            var msiPattern = string.IsNullOrEmpty(expectedVer) ? "*.msi" : string.Format("*_{0}_*.msi", expectedVer);
+
             string[] dirs =
             {
                 _distInstallerDir,
@@ -392,15 +464,32 @@ namespace PrometheusLauncher
             foreach (var dir in dirs)
             {
                 if (!Directory.Exists(dir)) continue;
-                var setup = Directory.GetFiles(dir, "*-setup.exe")
-                    .OrderByDescending(File.GetLastWriteTimeUtc)
-                    .FirstOrDefault();
-                if (setup != null) return setup;
 
-                var msi = Directory.GetFiles(dir, "*.msi")
+                var setup = Directory.GetFiles(dir, setupPattern)
                     .OrderByDescending(File.GetLastWriteTimeUtc)
                     .FirstOrDefault();
-                if (msi != null) return msi;
+                if (setup != null)
+                {
+                    if (File.GetLastWriteTimeUtc(setup) >= latestSrcUtc) return setup;
+                    hasStaleInstaller = true;
+                }
+
+                var msi = Directory.GetFiles(dir, msiPattern)
+                    .OrderByDescending(File.GetLastWriteTimeUtc)
+                    .FirstOrDefault();
+                if (msi != null)
+                {
+                    if (File.GetLastWriteTimeUtc(msi) >= latestSrcUtc) return msi;
+                    hasStaleInstaller = true;
+                }
+
+                if (!string.IsNullOrEmpty(expectedVer))
+                {
+                    if (Directory.GetFiles(dir, "*-setup.exe").Length > 0 || Directory.GetFiles(dir, "*.msi").Length > 0)
+                    {
+                        hasStaleInstaller = true;
+                    }
+                }
             }
             return null;
         }
@@ -483,7 +572,10 @@ namespace PrometheusLauncher
 
         private void RefreshStatus()
         {
-            var existingInstaller = FindExistingTauriInstaller();
+            bool hasStaleInstaller;
+            var existingInstaller = FindExistingTauriInstaller(out hasStaleInstaller);
+            var expectedVer = GetExpectedVersion();
+            var verSuffix = string.IsNullOrEmpty(expectedVer) ? "" : (" (v" + expectedVer + ")");
             var hasInstaller = existingInstaller != null;
             var hasWv2 = HasWebView2();
             var hasNode = HasInPath("node.exe", @"C:\Program Files\nodejs\node.exe");
@@ -496,22 +588,30 @@ namespace PrometheusLauncher
             );
             var hasRust = HasInPath("cargo.exe", cargoBin);
 
-            SetBadge(_lblStatusInstaller, hasInstaller, "Pronto para abrir", "Sera gerado automaticamente");
+            SetBadge(
+                _lblStatusInstaller,
+                hasInstaller,
+                "Pronto para abrir" + verSuffix,
+                hasStaleInstaller ? ("Desatualizado - Recompilar" + verSuffix) : ("Sera gerado" + verSuffix)
+            );
             SetBadge(_lblStatusWebView2, hasWv2, "Instalado", "Sera instalado automaticamente");
             SetBadge(_lblStatusNode, hasNode, "Instalado", "Sera instalado automaticamente");
             SetBadge(_lblStatusMsvc, hasMsvc, "Instalado", "Sera instalado automaticamente");
             SetBadge(_lblStatusRust, hasRust, "Instalado", "Sera instalado automaticamente");
 
             _btnPrimaryTauri.Text = hasInstaller
-                ? "Abrir Instalador do Tauri (Pronto)"
-                : "Instalar Dependencias e Abrir Instalador Tauri";
+                ? ("Abrir Instalador do Tauri" + verSuffix)
+                : (hasStaleInstaller
+                    ? ("Recompilar e Abrir Instalador Tauri" + verSuffix)
+                    : ("Instalar Dependencias e Abrir Instalador Tauri" + verSuffix));
 
             _btnOpenDistDir.Enabled = Directory.Exists(_distInstallerDir);
         }
 
         private void OnPrimaryTauriClick(object sender, EventArgs e)
         {
-            var existing = FindExistingTauriInstaller();
+            bool hasStaleInstaller;
+            var existing = FindExistingTauriInstaller(out hasStaleInstaller);
             if (existing != null)
             {
                 try
@@ -526,7 +626,7 @@ namespace PrometheusLauncher
                 return;
             }
 
-            RunBootstrap(false);
+            RunBootstrap(hasStaleInstaller);
         }
 
         private void RunBootstrap(bool forceRebuild)
