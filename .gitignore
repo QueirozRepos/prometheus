@@ -1,0 +1,27 @@
+# Dependências e builds
+node_modules/
+dist/
+dist-installer/
+src-tauri/target/
+src-tauri/gen/
+
+# Banco SQLite local e credenciais (nunca versionar dados pessoais)
+data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+
+# Variáveis de ambiente e logs
+.env
+.env.*
+*.log
+*.local
+
+# Sistema operacional / IDEs
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json

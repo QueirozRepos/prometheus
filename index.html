@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Prometheus — Hub Modular</title>
+    <link rel="icon" type="image/png" href="/icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem("prometheus:appearance");
+          var cfg = raw ? JSON.parse(raw) : {};
+          var theme = cfg.theme || "prometheus-fire";
+          var radius = cfg.radius || "rounded";
+          var borderStyle = cfg.borderStyle || "solid";
+          var density = cfg.density || "comfortable";
+          var fontScale = cfg.fontScale || "md";
+          var root = document.documentElement;
+          root.dataset.theme = theme;
+          root.dataset.radius = radius;
+          root.dataset.borderStyle = borderStyle;
+          root.dataset.density = density;
+          root.dataset.fontScale = fontScale;
+          if (theme !== "clean-light") {
+            root.classList.add("dark", "wa-dark");
+            root.classList.remove("wa-light");
+          } else {
+            root.classList.remove("dark", "wa-dark");
+            root.classList.add("wa-light");
+          }
+        } catch (e) {
+          document.documentElement.classList.add("dark", "wa-dark");
+          document.documentElement.dataset.theme = "prometheus-fire";
+        }
+      })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Roboto+Condensed:wght@600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body class="bg-app-bg dark:bg-night-bg text-slate-800 dark:text-slate-100 antialiased">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

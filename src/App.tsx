@@ -1,0 +1,398 @@
+import { useCallback, useEffect, useState } from "react";
+import { AddPluginModal } from "./components/AddPluginModal";
+import { AuthScreen } from "./components/AuthScreen";
+import { GithubPluginsModal } from "./components/GithubPluginsModal";
+import { Header } from "./components/Header";
+import { PluginWorkspace } from "./components/PluginWorkspace";
+import { ServerStatusModal } from "./components/ServerStatusModal";
+import { SettingsModal } from "./components/SettingsModal";
+import { localApi } from "./core/api";
+import {
+  applyAppearance,
+  isThemeDark,
+  loadStoredAppearance,
+  normalizeAppearance,
+  type AppearanceSettings,
+} from "./core/appearance";
+import { clearAuthToken, getAuthToken, UNAUTHORIZED_EVENT } from "./core/auth";
+import { getBuiltinManifests } from "./core/plugin-registry";
+import type { AuthUser, CreatePluginPayload, PluginRecord, ServerHealth } from "./core/types";
+import { APP_VERSION, checkForUpdates, type UpdateCheckResult } from "./core/version";
+import { Dashboard } from "./pages/Dashboard";
+
+interface ToastMessage {
+  id: number;
+  message: string;
+  variant: "info" | "success" | "error";
+}
+
+export default function App() {
+  const [appearance, setAppearance] = useState<AppearanceSettings>(() => {
+    const stored = loadStoredAppearance();
+    applyAppearance(stored);
+    return stored;
+  });
+
+  const [apiBaseUrl, setApiBaseUrl] = useState(() =>
+    typeof window !== "undefined" &&
+    window.location.protocol.startsWith("http") &&
+    window.location.port !== "1420" &&
+    window.location.port !== "5173"
+      ? window.location.origin
+      : "http://127.0.0.1:47821"
+  );
+  const [health, setHealth] = useState<ServerHealth | null>(null);
+  const [serverError, setServerError] = useState<string | null>(null);
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [authChecking, setAuthChecking] = useState<boolean>(() => Boolean(getAuthToken()));
+  const [plugins, setPlugins] = useState<PluginRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshingHealth, setRefreshingHealth] = useState(false);
+
+  const [activePluginId, setActivePluginId] = useState<string | null>(null);
+  const [addModalOpen, setAddModalOpen] = useState(false);
+  const [githubModalOpen, setGithubModalOpen] = useState(false);
+  const [serverModalOpen, setServerModalOpen] = useState(false);
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  const notify = useCallback(
+    (message: string, variant: "info" | "success" | "error" = "info") => {
+      const id = Date.now() + Math.random();
+      setToasts((prev) => {
+        // Evita duplicar exatamente a mesma mensagem consecutiva
+        if (prev.some((t) => t.message === message && t.variant === variant)) return prev;
+        return [...prev.slice(-3), { id, message, variant }];
+      });
+      setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 3600);
+    },
+    []
+  );
+
+  const handleAppearanceChange = useCallback((next: AppearanceSettings) => {
+    setAppearance(next);
+    applyAppearance(next);
+    localApi.putSetting("appearance", next).catch(() => {});
+  }, []);
+
+  const bootstrap = useCallback(async () => {
+    setRefreshingHealth(true);
+    try {
+      const url = await localApi.resolveBaseUrl();
+      setApiBaseUrl(url);
+
+      const healthData = await localApi.getHealth();
+      setHealth(healthData);
+      setServerError(null);
+
+      const token = getAuthToken();
+      if (!token) {
+        setUser(null);
+        setAuthChecking(false);
+        setLoading(false);
+        return;
+      }
+
+      const currentUser = await localApi.getMe();
+      setUser(currentUser);
+      setAuthChecking(false);
+
+      // Carrega aparência salva no SQLite da conta caso exista
+      localApi
+        .getSettings()
+        .then((settings) => {
+          if (settings?.appearance && typeof settings.appearance === "object") {
+            const normalized = normalizeAppearance(
+              settings.appearance as Partial<AppearanceSettings>
+            );
+            setAppearance(normalized);
+            applyAppearance(normalized);
+          }
+        })
+        .catch(() => {});
+
+      const manifests = getBuiltinManifests();
+      const synced = await localApi.syncBuiltinPlugins(manifests);
+      setPlugins(synced);
+
+      const updatedHealth = await localApi.getHealth();
+      setHealth(updatedHealth);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Não foi possível conectar ao servidor local.";
+      if (msg.includes("401") || msg.includes("Autenticação") || msg.includes("Sessão")) {
+        clearAuthToken();
+        setUser(null);
+      } else {
+        setServerError(msg);
+      }
+      setAuthChecking(false);
+    } finally {
+      setLoading(false);
+      setRefreshingHealth(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const onUnauthorized = () => {
+      setUser(null);
+      setPlugins([]);
+      setActivePluginId(null);
+      setAuthChecking(false);
+    };
+    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+  }, []);
+
+  const handleLogout = useCallback(async () => {
+    await localApi.logout();
+    clearAuthToken();
+    setUser(null);
+    setPlugins([]);
+    setActivePluginId(null);
+    notify("Sessão encerrada com sucesso.", "info");
+  }, [notify]);
+
+  const handleCheckUpdate = useCallback(
+    async (silent = false) => {
+      setCheckingUpdate(true);
+      try {
+        const res = await checkForUpdates();
+        setUpdateInfo(res);
+        if (!silent) {
+          if (res.status === "update-available") {
+            notify(`Nova versão v${res.latestVersion} disponível no GitHub!`, "success");
+          } else if (res.status === "up-to-date") {
+            notify(`Você já está na versão mais recente (v${APP_VERSION}).`, "info");
+          } else if (res.errorMessage) {
+            notify(res.errorMessage, "error");
+          }
+        }
+      } finally {
+        setCheckingUpdate(false);
+      }
+    },
+    [notify]
+  );
+
+  useEffect(() => {
+    bootstrap();
+  }, [bootstrap]);
+
+  // Verificação silenciosa de atualizações no GitHub ao iniciar
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      handleCheckUpdate(true);
+    }, 2500);
+    return () => clearTimeout(timer);
+  }, [handleCheckUpdate]);
+
+  const handleOpenPlugin = useCallback(async (plugin: PluginRecord) => {
+    setActivePluginId(plugin.id);
+    try {
+      const updated = await localApi.recordPluginOpen(plugin.id);
+      setPlugins((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+    } catch {}
+  }, []);
+
+  const handleTogglePin = async (plugin: PluginRecord) => {
+    try {
+      const updated = await localApi.updatePlugin(plugin.id, { pinned: !plugin.pinned });
+      setPlugins((prev) =>
+        prev
+          .map((p) => (p.id === updated.id ? updated : p))
+          .sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.sortOrder - b.sortOrder)
+      );
+      notify(updated.pinned ? `"${updated.name}" fixado no topo.` : `"${updated.name}" desafixado.`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Erro ao atualizar plugin.", "error");
+    }
+  };
+
+  const handleToggleEnabled = async (plugin: PluginRecord) => {
+    try {
+      const updated = await localApi.updatePlugin(plugin.id, { enabled: !plugin.enabled });
+      setPlugins((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+      notify(updated.enabled ? `"${updated.name}" ativado.` : `"${updated.name}" desativado.`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Erro ao alternar status.", "error");
+    }
+  };
+
+  const handleCreatePlugin = async (payload: CreatePluginPayload) => {
+    const created = await localApi.createPlugin(payload);
+    setPlugins((prev) =>
+      [...prev, created].sort(
+        (a, b) => Number(b.pinned) - Number(a.pinned) || a.sortOrder - b.sortOrder
+      )
+    );
+    const updatedHealth = await localApi.getHealth().catch(() => null);
+    if (updatedHealth) setHealth(updatedHealth);
+    notify(`Plugin "${created.name}" acoplado e salvo no SQLite!`, "success");
+  };
+
+  const handleDeletePlugin = async (plugin: PluginRecord) => {
+    try {
+      await localApi.deletePlugin(plugin.id);
+      setPlugins((prev) => prev.filter((p) => p.id !== plugin.id));
+      if (activePluginId === plugin.id) setActivePluginId(null);
+      notify(`Plugin "${plugin.name}" removido.`, "info");
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Erro ao remover plugin.", "error");
+    }
+  };
+
+  const handleClosePlugin = useCallback(() => setActivePluginId(null), []);
+  const activePlugin = plugins.find((p) => p.id === activePluginId) ?? null;
+  const resolvedThemeMode: "light" | "dark" = isThemeDark(appearance.theme) ? "dark" : "light";
+
+  if (authChecking) {
+    return (
+      <div className="prometheus-themed min-h-screen flex flex-col items-center justify-center gap-3 bg-app-bg dark:bg-night-bg text-slate-500 dark:text-slate-400 text-sm">
+        <wa-spinner style={{ fontSize: "1.75rem" }} />
+        <span>Validando sessão Prometheus...</span>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <AuthScreen
+        health={health}
+        serverError={serverError}
+        onRetryHealth={bootstrap}
+        onAuthenticated={(authenticatedUser) => {
+          setUser(authenticatedUser);
+          notify(`Bem-vindo, ${authenticatedUser.username}!`, "success");
+          bootstrap();
+        }}
+      />
+    );
+  }
+
+  return (
+    <div className="prometheus-themed min-h-screen flex flex-col bg-app-bg dark:bg-night-bg text-slate-800 dark:text-slate-100 transition-colors duration-200">
+      <Header
+        health={health}
+        serverError={serverError}
+        updateInfo={updateInfo}
+        user={user}
+        onOpenServerStatus={() => setServerModalOpen(true)}
+        onOpenAddPlugin={() => setAddModalOpen(true)}
+        onOpenSettings={() => setSettingsModalOpen(true)}
+        onLogout={handleLogout}
+        onGoHome={handleClosePlugin}
+        activePluginName={activePlugin?.name}
+      />
+
+      {serverError && (
+        <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-4">
+          <wa-callout variant="warning" size="s">
+            <wa-icon slot="icon" name="triangle-exclamation" />
+            <div className="flex flex-wrap items-center justify-between gap-3 w-full">
+              <span className="text-xs">
+                Servidor local indisponível ({apiBaseUrl}). Abra via{" "}
+                <code className="font-mono font-semibold">Prometheus.exe</code> ou{" "}
+                <code className="font-mono font-semibold">npm run dev:web</code> e mantenha o
+                servidor ativo.
+              </span>
+              <wa-button size="s" variant="warning" onClick={bootstrap}>
+                Reconectar
+              </wa-button>
+            </div>
+          </wa-callout>
+        </div>
+      )}
+
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        {activePlugin ? (
+          <PluginWorkspace
+            plugin={activePlugin}
+            apiBaseUrl={apiBaseUrl}
+            theme={resolvedThemeMode}
+            appearance={appearance}
+            onBack={handleClosePlugin}
+            onNotify={notify}
+          />
+        ) : (
+          <Dashboard
+            plugins={plugins}
+            health={health}
+            loading={loading}
+            onOpenPlugin={handleOpenPlugin}
+            onTogglePin={handleTogglePin}
+            onToggleEnabled={handleToggleEnabled}
+            onDeletePlugin={handleDeletePlugin}
+            onOpenAddPlugin={() => setAddModalOpen(true)}
+            onOpenGithubPlugins={() => setGithubModalOpen(true)}
+          />
+        )}
+      </main>
+
+      <footer className="bg-white dark:bg-night-card border-t border-slate-200 dark:border-night-line py-3.5 text-center text-xs text-slate-500 dark:text-slate-400">
+        PROMETHEUS v{APP_VERSION} &copy; 2026 — Plataforma Desktop Modular (Tauri + Servidor Local +
+        SQLite)
+      </footer>
+
+      <AddPluginModal
+        open={addModalOpen}
+        onClose={() => setAddModalOpen(false)}
+        onSubmit={handleCreatePlugin}
+      />
+
+      <GithubPluginsModal
+        open={githubModalOpen}
+        installedPlugins={plugins}
+        onClose={() => setGithubModalOpen(false)}
+        onNotify={notify}
+      />
+
+      <ServerStatusModal
+        open={serverModalOpen}
+        onClose={() => setServerModalOpen(false)}
+        health={health}
+        error={serverError}
+        onRefresh={bootstrap}
+        refreshing={refreshingHealth}
+      />
+
+      <SettingsModal
+        open={settingsModalOpen}
+        onClose={() => setSettingsModalOpen(false)}
+        appearance={appearance}
+        onChangeAppearance={handleAppearanceChange}
+        updateInfo={updateInfo}
+        checkingUpdate={checkingUpdate}
+        onCheckUpdate={() => handleCheckUpdate(false)}
+      />
+
+      {/* Toasts com Web Awesome Callout */}
+      <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm">
+        {toasts.map((t) => (
+          <wa-callout
+            key={t.id}
+            size="s"
+            variant={t.variant === "success" ? "success" : t.variant === "error" ? "danger" : "brand"}
+            className="shadow-lg"
+          >
+            <wa-icon
+              slot="icon"
+              name={
+                t.variant === "success"
+                  ? "circle-check"
+                  : t.variant === "error"
+                  ? "triangle-exclamation"
+                  : "circle-info"
+              }
+            />
+            <span className="text-xs font-medium">{t.message}</span>
+          </wa-callout>
+        ))}
+      </div>
+    </div>
+  );
+}
