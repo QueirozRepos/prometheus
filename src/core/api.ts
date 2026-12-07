@@ -1,0 +1,227 @@
+import { invoke } from "@tauri-apps/api/core";
+import { getAuthHeaders, notifyUnauthorized } from "./auth";
+import type {
+  AuthUser,
+  CreatePluginPayload,
+  KvItem,
+  PluginManifest,
+  PluginRecord,
+  ServerHealth,
+  TableRowsData,
+  TableSummary,
+  UpdatePluginPayload,
+} from "./types";
+
+const DEFAULT_API_URL = "http://127.0.0.1:47821";
+
+interface TauriServerInfo {
+  url: string;
+  host: string;
+  port: number;
+  dbPath: string;
+  engine: string;
+}
+
+let resolvedBaseUrl: string | null = null;
+
+function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+export async function resolveApiBaseUrl(): Promise<string> {
+  if (resolvedBaseUrl) return resolvedBaseUrl;
+
+  if (isTauriRuntime()) {
+    try {
+      const info = await invoke<TauriServerInfo>("get_server_info");
+      if (info?.url) {
+        resolvedBaseUrl = info.url;
+        return resolvedBaseUrl;
+      }
+    } catch (err) {
+      console.warn("[API] Falha ao consultar get_server_info do Tauri, usando fallback:", err);
+    }
+  }
+
+  if (
+    typeof window !== "undefined" &&
+    window.location.protocol.startsWith("http") &&
+    window.location.port !== "1420" &&
+    window.location.port !== "5173"
+  ) {
+    resolvedBaseUrl = window.location.origin;
+    return resolvedBaseUrl;
+  }
+
+  const fallbackUrl: string = import.meta.env.VITE_API_URL || DEFAULT_API_URL;
+  resolvedBaseUrl = fallbackUrl;
+  return fallbackUrl;
+}
+
+async function request<T>(path: string, init?: RequestInit, skipAuthRedirect = false): Promise<T> {
+  const baseUrl = await resolveApiBaseUrl();
+  let res: Response;
+  try {
+    res = await fetch(`${baseUrl}${path}`, {
+      ...init,
+      headers: {
+        "Content-Type": "application/json",
+        ...getAuthHeaders(),
+        ...(init?.headers ?? {}),
+      },
+    });
+  } catch {
+    throw new Error(
+      `Servidor local inacessível em ${baseUrl}. Mantenha o Prometheus ativo em segundo plano.`
+    );
+  }
+
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && !skipAuthRedirect) {
+    notifyUnauthorized();
+  }
+  if (!res.ok || data.ok === false) {
+    throw new Error(data.error || `Erro HTTP ${res.status}`);
+  }
+  return data as T;
+}
+
+export const localApi = {
+  resolveBaseUrl: resolveApiBaseUrl,
+
+  async getHealth(): Promise<ServerHealth> {
+    return request<ServerHealth>("/api/health", undefined, true);
+  },
+
+  async login(identifier: string, password: string): Promise<{ token: string; user: AuthUser }> {
+    return request<{ token: string; user: AuthUser }>(
+      "/api/auth/login",
+      {
+        method: "POST",
+        body: JSON.stringify({ identifier, password }),
+      },
+      true
+    );
+  },
+
+  async register(username: string, email: string, password: string): Promise<{ token: string; user: AuthUser }> {
+    return request<{ token: string; user: AuthUser }>(
+      "/api/auth/register",
+      {
+        method: "POST",
+        body: JSON.stringify({ username, email, password }),
+      },
+      true
+    );
+  },
+
+  async getMe(): Promise<AuthUser> {
+    const res = await request<{ user: AuthUser }>("/api/auth/me");
+    return res.user;
+  },
+
+  async logout(): Promise<void> {
+    await request("/api/auth/logout", { method: "POST" }, true).catch(() => {});
+  },
+
+  async installGithubPlugin(pluginId: string): Promise<{ ok: boolean; pluginId: string; filesCount: number; rebuilt: boolean; message: string }> {
+    return request("/api/plugins/install-github", {
+      method: "POST",
+      body: JSON.stringify({ pluginId }),
+    });
+  },
+
+  async listPlugins(): Promise<PluginRecord[]> {
+    const res = await request<{ plugins: PluginRecord[] }>("/api/plugins");
+    return res.plugins;
+  },
+
+  async syncBuiltinPlugins(manifests: PluginManifest[]): Promise<PluginRecord[]> {
+    const res = await request<{ plugins: PluginRecord[] }>("/api/plugins/sync", {
+      method: "POST",
+      body: JSON.stringify({ plugins: manifests }),
+    });
+    return res.plugins;
+  },
+
+  async createPlugin(payload: CreatePluginPayload): Promise<PluginRecord> {
+    const res = await request<{ plugin: PluginRecord }>("/api/plugins", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    return res.plugin;
+  },
+
+  async updatePlugin(id: string, patch: UpdatePluginPayload): Promise<PluginRecord> {
+    const res = await request<{ plugin: PluginRecord }>(
+      `/api/plugins/${encodeURIComponent(id)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      }
+    );
+    return res.plugin;
+  },
+
+  async recordPluginOpen(id: string): Promise<PluginRecord> {
+    const res = await request<{ plugin: PluginRecord }>(
+      `/api/plugins/${encodeURIComponent(id)}/open`,
+      { method: "POST" }
+    );
+    return res.plugin;
+  },
+
+  async deletePlugin(id: string): Promise<void> {
+    await request(`/api/plugins/${encodeURIComponent(id)}`, { method: "DELETE" });
+  },
+
+  async listPluginKv(pluginId: string): Promise<KvItem[]> {
+    const res = await request<{ items: KvItem[] }>(
+      `/api/plugins/${encodeURIComponent(pluginId)}/kv`
+    );
+    return res.items;
+  },
+
+  async putPluginKv(pluginId: string, key: string, value: unknown): Promise<KvItem> {
+    const res = await request<{ item: KvItem }>(
+      `/api/plugins/${encodeURIComponent(pluginId)}/kv/${encodeURIComponent(key)}`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ value }),
+      }
+    );
+    return res.item;
+  },
+
+  async deletePluginKv(pluginId: string, key: string): Promise<boolean> {
+    const res = await request<{ deleted: boolean }>(
+      `/api/plugins/${encodeURIComponent(pluginId)}/kv/${encodeURIComponent(key)}`,
+      { method: "DELETE" }
+    );
+    return res.deleted;
+  },
+
+  async getSettings(): Promise<Record<string, unknown>> {
+    const res = await request<{ settings: Record<string, unknown> }>("/api/settings");
+    return res.settings;
+  },
+
+  async putSetting(key: string, value: unknown): Promise<void> {
+    await request(`/api/settings/${encodeURIComponent(key)}`, {
+      method: "PUT",
+      body: JSON.stringify({ value }),
+    });
+  },
+
+  async listTables(): Promise<TableSummary[]> {
+    const res = await request<{ tables: TableSummary[] }>("/api/db/tables");
+    return res.tables;
+  },
+
+  async queryTable(name: string, limit = 50): Promise<TableRowsData> {
+    const res = await request<{ data: TableRowsData }>(
+      `/api/db/tables/${encodeURIComponent(name)}?limit=${limit}`
+    );
+    return res.data;
+  },
+};

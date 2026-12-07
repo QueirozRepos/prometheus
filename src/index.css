@@ -1,0 +1,327 @@
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "./preflight-safe.css" layer(base);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+/* Restaura o --spacing do Tailwind v4 (0.25rem) para filhos no Light DOM dentro de componentes Web Awesome que definem --spacing no :host */
+:is(
+  wa-dialog,
+  wa-card,
+  wa-drawer,
+  wa-details,
+  wa-carousel,
+  wa-page,
+  wa-popover,
+  wa-select,
+  wa-dropdown,
+  wa-dropdown-item,
+  wa-accordion-item,
+  wa-divider,
+  wa-callout,
+  wa-tab-group,
+  wa-tab-panel
+) > * {
+  --spacing: 0.25rem;
+}
+
+/* Botões de lista em largura total alinhados à esquerda com contador à direita (ex: Explorador SQLite) */
+wa-button.wa-btn-list {
+  display: block;
+  width: 100%;
+}
+
+wa-button.wa-btn-list::part(button) {
+  width: 100%;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-inline: 0.625rem;
+}
+
+wa-button.wa-btn-list::part(label) {
+  flex: 1 1 0%;
+  min-width: 0;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+  --font-display: "Roboto Condensed", "Inter", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-brand: var(--brand-primary, #ea580c);
+  --color-brand-dark: var(--brand-primary-hover, #c2410c);
+  --color-brand-soft: var(--brand-soft, #ffedd5);
+  --color-app-bg: var(--surface-app, #f1f4f8);
+
+  --color-night-bg: var(--surface-app, #0c0f15);
+  --color-night-card: var(--surface-card, #141923);
+  --color-night-card2: var(--surface-card-alt, #1c2331);
+  --color-night-line: var(--surface-border, #2a3345);
+}
+
+/* ============================================================
+   4 TEMAS GLOBAIS DO PROMETHEUS (HUB + TODOS OS PLUGINS)
+   ============================================================ */
+
+:root,
+:root[data-theme="prometheus-fire"] {
+  --surface-app: #0c0f15;
+  --surface-card: #141923;
+  --surface-card-alt: #1c2331;
+  --surface-border: #2a3345;
+  --header-from: #141218;
+  --header-to: #2d140e;
+  --brand-primary: #ea580c;
+  --brand-primary-hover: #c2410c;
+  --brand-soft: rgba(249, 115, 22, 0.16);
+  --brand-text: #fb923c;
+  --brand-border: rgba(249, 115, 22, 0.35);
+
+  --wa-color-brand-fill-loud: #ea580c;
+  --wa-color-brand-fill-normal: rgba(249, 115, 22, 0.22);
+  --wa-color-brand-fill-quiet: rgba(249, 115, 22, 0.12);
+  --wa-color-brand-border-loud: #f97316;
+  --wa-color-brand-border-normal: rgba(249, 115, 22, 0.45);
+  --wa-color-brand-on-quiet: #fb923c;
+  --wa-color-brand-on-normal: #fdba74;
+  --wa-color-focus: #f97316;
+  --wa-color-surface-default: #141923;
+  --wa-color-surface-raised: #1c2331;
+  --wa-color-surface-lowered: #0c0f15;
+  --wa-color-surface-border: #2a3345;
+}
+
+:root[data-theme="clean-light"] {
+  --surface-app: #f1f4f8;
+  --surface-card: #ffffff;
+  --surface-card-alt: #f8fafc;
+  --surface-border: #dce3ec;
+  --header-from: #171c26;
+  --header-to: #2c1e1b;
+  --brand-primary: #ea580c;
+  --brand-primary-hover: #c2410c;
+  --brand-soft: #fff7ed;
+  --brand-text: #c2410c;
+  --brand-border: #fed7aa;
+
+  --wa-color-brand-fill-loud: #ea580c;
+  --wa-color-brand-fill-normal: #ffedd5;
+  --wa-color-brand-fill-quiet: #fff7ed;
+  --wa-color-brand-border-loud: #ea580c;
+  --wa-color-brand-border-normal: #fed7aa;
+  --wa-color-brand-on-quiet: #c2410c;
+  --wa-color-brand-on-normal: #9a3412;
+  --wa-color-focus: #ea580c;
+  --wa-color-surface-default: #ffffff;
+  --wa-color-surface-raised: #ffffff;
+  --wa-color-surface-lowered: #f1f4f8;
+  --wa-color-surface-border: #dce3ec;
+}
+
+:root[data-theme="midnight-ocean"] {
+  --surface-app: #08101e;
+  --surface-card: #0f1c31;
+  --surface-card-alt: #162744;
+  --surface-border: #243a5e;
+  --header-from: #0d1f3c;
+  --header-to: #1b3a6b;
+  --brand-primary: #2563eb;
+  --brand-primary-hover: #1d4ed8;
+  --brand-soft: rgba(59, 130, 246, 0.16);
+  --brand-text: #60a5fa;
+  --brand-border: rgba(59, 130, 246, 0.35);
+
+  --wa-color-brand-fill-loud: #2563eb;
+  --wa-color-brand-fill-normal: rgba(59, 130, 246, 0.22);
+  --wa-color-brand-fill-quiet: rgba(59, 130, 246, 0.12);
+  --wa-color-brand-border-loud: #3b82f6;
+  --wa-color-brand-border-normal: rgba(59, 130, 246, 0.45);
+  --wa-color-brand-on-quiet: #60a5fa;
+  --wa-color-brand-on-normal: #93c5fd;
+  --wa-color-focus: #3b82f6;
+  --wa-color-surface-default: #0f1c31;
+  --wa-color-surface-raised: #162744;
+  --wa-color-surface-lowered: #08101e;
+  --wa-color-surface-border: #243a5e;
+}
+
+:root[data-theme="emerald-carbon"] {
+  --surface-app: #090e0c;
+  --surface-card: #111a16;
+  --surface-card-alt: #182620;
+  --surface-border: #253a31;
+  --header-from: #0b1f18;
+  --header-to: #114031;
+  --brand-primary: #059669;
+  --brand-primary-hover: #047857;
+  --brand-soft: rgba(16, 185, 129, 0.16);
+  --brand-text: #34d399;
+  --brand-border: rgba(16, 185, 129, 0.35);
+
+  --wa-color-brand-fill-loud: #059669;
+  --wa-color-brand-fill-normal: rgba(16, 185, 129, 0.22);
+  --wa-color-brand-fill-quiet: rgba(16, 185, 129, 0.12);
+  --wa-color-brand-border-loud: #10b981;
+  --wa-color-brand-border-normal: rgba(16, 185, 129, 0.45);
+  --wa-color-brand-on-quiet: #34d399;
+  --wa-color-brand-on-normal: #6ee7b7;
+  --wa-color-focus: #10b981;
+  --wa-color-surface-default: #111a16;
+  --wa-color-surface-raised: #182620;
+  --wa-color-surface-lowered: #090e0c;
+  --wa-color-surface-border: #253a31;
+}
+
+/* ============================================================
+   FORMA DAS BORDAS (APLICADO EM TODO O APP E PLUGINS)
+   ============================================================ */
+
+:root[data-radius="sharp"] {
+  --radius-xs: 0px;
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-xl: 0px;
+  --radius-2xl: 0px;
+  --wa-border-radius-scale: 0;
+}
+
+:root[data-radius="subtle"] {
+  --radius-xs: 2px;
+  --radius-sm: 3px;
+  --radius-md: 4px;
+  --radius-lg: 6px;
+  --radius-xl: 8px;
+  --radius-2xl: 10px;
+  --wa-border-radius-scale: 0.5;
+}
+
+:root[data-radius="rounded"] {
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 14px;
+  --radius-2xl: 18px;
+  --wa-border-radius-scale: 1;
+}
+
+:root[data-radius="pill"] {
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 18px;
+  --radius-xl: 22px;
+  --radius-2xl: 28px;
+  --wa-border-radius-scale: 1.8;
+}
+
+/* ============================================================
+   ESTILO DE SUPERFÍCIE / BORDAS
+   ============================================================ */
+
+:root[data-border-style="contrast"] article,
+:root[data-border-style="contrast"] section,
+:root[data-border-style="contrast"] .prometheus-surface {
+  border-width: 2px;
+}
+
+:root[data-border-style="elevated"] article,
+:root[data-border-style="elevated"] .prometheus-surface {
+  box-shadow: 0 10px 28px -10px rgba(0, 0, 0, 0.35);
+}
+
+/* ============================================================
+   ESCALA DE FONTE & DENSIDADE
+   ============================================================ */
+
+:root[data-font-scale="sm"] {
+  font-size: 14.5px;
+}
+
+:root[data-font-scale="md"] {
+  font-size: 16px;
+}
+
+:root[data-font-scale="lg"] {
+  font-size: 17.5px;
+}
+
+:root[data-density="compact"] main {
+  padding-top: 1.25rem;
+  padding-bottom: 1.25rem;
+}
+
+:root[data-density="spacious"] main {
+  padding-top: 2.5rem;
+  padding-bottom: 2.5rem;
+}
+
+/* ============================================================
+   CLASSES SEMÂNTICAS E SINCRONIZAÇÃO DE PLUGINS COM O TEMA
+   ============================================================ */
+
+.prometheus-header {
+  background: linear-gradient(90deg, var(--header-from) 0%, var(--header-to) 100%);
+}
+
+.prometheus-panel-header {
+  background: linear-gradient(90deg, var(--header-from) 0%, var(--header-to) 100%);
+}
+
+.prometheus-btn-primary {
+  background-color: var(--brand-primary);
+  color: #ffffff;
+}
+
+.prometheus-btn-primary:hover {
+  background-color: var(--brand-primary-hover);
+}
+
+.prometheus-accent-badge {
+  background-color: var(--brand-soft);
+  color: var(--brand-text);
+  border: 1px solid var(--brand-border);
+}
+
+/* Unifica botões/acentos dos plugins com a cor primária do tema escolhido */
+.prometheus-themed .bg-indigo-600 {
+  background-color: var(--brand-primary);
+}
+.prometheus-themed .hover\:bg-indigo-700:hover,
+.prometheus-themed .hover\:bg-indigo-500:hover {
+  background-color: var(--brand-primary-hover);
+}
+.prometheus-themed .border-l-indigo-600 {
+  border-left-color: var(--brand-primary);
+}
+.prometheus-themed .border-indigo-500,
+.prometheus-themed .border-indigo-600 {
+  border-color: var(--brand-primary);
+}
+.prometheus-themed .text-indigo-600,
+.prometheus-themed .dark\:text-indigo-400 {
+  color: var(--brand-text);
+}
+.prometheus-themed .from-slate-900.to-indigo-950 {
+  background-image: linear-gradient(90deg, var(--header-from) 0%, var(--header-to) 100%);
+}
+
+html {
+  color-scheme: light;
+}
+
+html.dark {
+  color-scheme: dark;
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: var(--surface-app);
+  margin: 0;
+  min-height: 100vh;
+}
