@@ -1,7 +1,8 @@
+use crate::auth::require_auth_user;
 use crate::server::ServerState;
 use axum::{
     extract::{Path, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::IntoResponse,
     routing::{get, patch, post, put},
     Json, Router,
@@ -309,11 +310,15 @@ fn summarize_checklist(rows: &[ChkRow]) -> Value {
     })
 }
 
-fn query_template_by_id(conn: &Connection, id: &str) -> Result<Option<Value>, String> {
+fn query_template_by_id(
+    conn: &Connection,
+    id: &str,
+    user_id: &str,
+) -> Result<Option<Value>, String> {
     let tpl: Option<(String, String, Option<String>, Option<String>)> = conn
         .query_row(
-            "SELECT id, title, description, created_at FROM checklist_templates WHERE id = ?1",
-            params![id],
+            "SELECT id, title, description, created_at FROM checklist_templates WHERE id = ?1 AND user_id = ?2",
+            params![id, user_id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()
@@ -357,17 +362,18 @@ fn query_template_by_id(conn: &Connection, id: &str) -> Result<Option<Value>, St
     })))
 }
 
-fn query_all_templates(conn: &Connection) -> Result<Vec<Value>, String> {
+fn query_all_templates(conn: &Connection, user_id: &str) -> Result<Vec<Value>, String> {
     let mut t_stmt = conn
         .prepare(
             "SELECT id, title, description, created_at
              FROM checklist_templates
+             WHERE user_id = ?1
              ORDER BY created_at ASC",
         )
         .map_err(|e| e.to_string())?;
 
     let templates: Vec<(String, String, String, String)> = t_stmt
-        .query_map([], |r| {
+        .query_map(params![user_id], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
@@ -541,11 +547,12 @@ fn insert_custom_task_checklist(
 
 fn attach_template_inner(
     conn: &Connection,
+    user_id: &str,
     task_id: &str,
     template_id: &str,
     replace_existing: bool,
 ) -> Result<Value, String> {
-    let tpl = query_template_by_id(conn, template_id)?
+    let tpl = query_template_by_id(conn, template_id, user_id)?
         .ok_or_else(|| "Template de checklist não encontrado.".to_string())?;
 
     if replace_existing {
@@ -654,12 +661,16 @@ fn toggle_checklist_item_inner(
     })))
 }
 
-fn query_task_by_id(conn: &Connection, id: &str) -> Result<Option<Value>, String> {
+fn query_task_by_id(
+    conn: &Connection,
+    id: &str,
+    user_id: &str,
+) -> Result<Option<Value>, String> {
     let row: Option<TaskRow> = conn
         .query_row(
             "SELECT id, parent_id, title, description, color, icon, is_project, time, status, order_index, created_at
-             FROM tasks WHERE id = ?1",
-            params![id],
+             FROM tasks WHERE id = ?1 AND user_id = ?2",
+            params![id, user_id],
             |r| {
                 let is_p = r.get::<_, Option<i64>>(6)?.unwrap_or(0) != 0;
                 Ok(TaskRow {
@@ -712,17 +723,18 @@ fn query_task_by_id(conn: &Connection, id: &str) -> Result<Option<Value>, String
     })))
 }
 
-fn query_all_tasks_tree(conn: &Connection) -> Result<Vec<Value>, String> {
+fn query_all_tasks_tree(conn: &Connection, user_id: &str) -> Result<Vec<Value>, String> {
     let mut t_stmt = conn
         .prepare(
             "SELECT id, parent_id, title, description, color, icon, is_project, time, status, order_index, created_at
              FROM tasks
+             WHERE user_id = ?1
              ORDER BY order_index ASC, created_at ASC",
         )
         .map_err(|e| e.to_string())?;
 
     let tasks: Vec<TaskRow> = t_stmt
-        .query_map([], |r| {
+        .query_map(params![user_id], |r| {
             let is_p = r.get::<_, Option<i64>>(6)?.unwrap_or(0) != 0;
             Ok(TaskRow {
                 id: r.get(0)?,
@@ -915,6 +927,7 @@ fn clone_task_checklist(conn: &Connection, src_id: &str, dst_id: &str) -> Result
 
 fn duplicate_task_recursive(
     conn: &Connection,
+    user_id: &str,
     src_id: &str,
     new_parent_id: Option<&str>,
     is_root: bool,
@@ -922,8 +935,8 @@ fn duplicate_task_recursive(
     let src: Option<TaskRow> = conn
         .query_row(
             "SELECT id, parent_id, title, description, color, icon, is_project, time, status, order_index, created_at
-             FROM tasks WHERE id = ?1",
-            params![src_id],
+             FROM tasks WHERE id = ?1 AND user_id = ?2",
+            params![src_id, user_id],
             |r| {
                 let is_p = r.get::<_, Option<i64>>(6)?.unwrap_or(0) != 0;
                 Ok(TaskRow {
@@ -978,15 +991,15 @@ fn duplicate_task_recursive(
         let max_ord: i64 = match new_parent_id {
             Some(pid) => conn
                 .query_row(
-                    "SELECT COALESCE(MAX(order_index), -1) FROM tasks WHERE parent_id = ?1",
-                    params![pid],
+                    "SELECT COALESCE(MAX(order_index), -1) FROM tasks WHERE parent_id = ?1 AND user_id = ?2",
+                    params![pid, user_id],
                     |r| r.get(0),
                 )
                 .unwrap_or(-1),
             None => conn
                 .query_row(
-                    "SELECT COALESCE(MAX(order_index), -1) FROM tasks WHERE parent_id IS NULL",
-                    [],
+                    "SELECT COALESCE(MAX(order_index), -1) FROM tasks WHERE parent_id IS NULL AND user_id = ?1",
+                    params![user_id],
                     |r| r.get(0),
                 )
                 .unwrap_or(-1),
@@ -999,10 +1012,11 @@ fn duplicate_task_recursive(
     let now = Utc::now().to_rfc3339();
     conn.execute(
         "INSERT INTO tasks
-         (id, parent_id, title, description, color, icon, is_project, time, status, order_index, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+         (id, user_id, parent_id, title, description, color, icon, is_project, time, status, order_index, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
             new_id,
+            user_id,
             new_parent_id,
             new_title,
             src.description,
@@ -1020,16 +1034,16 @@ fn duplicate_task_recursive(
     clone_task_checklist(conn, src_id, &new_id)?;
 
     let mut s = conn
-        .prepare("SELECT id FROM tasks WHERE parent_id = ?1 ORDER BY order_index ASC, created_at ASC")
+        .prepare("SELECT id FROM tasks WHERE parent_id = ?1 AND user_id = ?2 ORDER BY order_index ASC, created_at ASC")
         .map_err(|e| e.to_string())?;
     let sub_ids: Vec<String> = s
-        .query_map(params![src_id], |r| r.get(0))
+        .query_map(params![src_id, user_id], |r| r.get(0))
         .map_err(|e| e.to_string())?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
 
     for sid in sub_ids {
-        duplicate_task_recursive(conn, &sid, Some(&new_id), false)?;
+        duplicate_task_recursive(conn, user_id, &sid, Some(&new_id), false)?;
     }
 
     Ok(Some(new_id))
@@ -1060,18 +1074,25 @@ fn parse_hours(time_str: Option<&str>) -> f64 {
 // HTTP HANDLERS
 // ============================================================
 
-async fn get_statistics_handler(State(state): State<Arc<ServerState>>) -> impl IntoResponse {
+async fn get_statistics_handler(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
 
-    let mut stmt = match conn.prepare("SELECT is_project, time, status FROM tasks") {
+    let mut stmt = match conn.prepare("SELECT is_project, time, status FROM tasks WHERE user_id = ?1") {
         Ok(s) => s,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     };
 
-    let rows = match stmt.query_map([], |r| {
+    let rows = match stmt.query_map(params![&user.id], |r| {
         Ok((
             r.get::<_, Option<i64>>(0)?.unwrap_or(0) != 0,
             r.get::<_, Option<String>>(1)?,
@@ -1113,9 +1134,11 @@ async fn get_statistics_handler(State(state): State<Arc<ServerState>>) -> impl I
 
     let (chk_total, chk_completed): (i64, i64) = conn
         .query_row(
-            "SELECT COUNT(*), COALESCE(SUM(CASE WHEN is_completed = 1 THEN 1 ELSE 0 END), 0)
-             FROM task_checklist_items",
-            [],
+            "SELECT COUNT(*), COALESCE(SUM(CASE WHEN c.is_completed = 1 THEN 1 ELSE 0 END), 0)
+             FROM task_checklist_items c
+             JOIN tasks t ON t.id = c.task_id
+             WHERE t.user_id = ?1",
+            params![&user.id],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap_or((0, 0));
@@ -1152,12 +1175,19 @@ async fn get_statistics_handler(State(state): State<Arc<ServerState>>) -> impl I
     }))
 }
 
-async fn list_tasks(State(state): State<Arc<ServerState>>) -> impl IntoResponse {
+async fn list_tasks(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
-    match query_all_tasks_tree(&conn) {
+    match query_all_tasks_tree(&conn, &user.id) {
         Ok(tree) => ok(Value::Array(tree)),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
@@ -1165,13 +1195,18 @@ async fn list_tasks(State(state): State<Arc<ServerState>>) -> impl IntoResponse 
 
 async fn get_task_handler(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
-    match query_task_by_id(&conn, &id) {
+    match query_task_by_id(&conn, &id, &user.id) {
         Ok(Some(t)) => ok(t),
         Ok(None) => err(StatusCode::NOT_FOUND, "Tarefa não encontrada."),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -1180,8 +1215,13 @@ async fn get_task_handler(
 
 async fn create_task(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let title = body
         .get("title")
         .and_then(|v| v.as_str())
@@ -1223,9 +1263,11 @@ async fn create_task(
         .to_string();
     if let Some(ref pid) = parent_id {
         if let Ok(Some(p_color)) = conn
-            .query_row("SELECT color FROM tasks WHERE id = ?1", params![pid], |r| {
-                r.get::<_, Option<String>>(0)
-            })
+            .query_row(
+                "SELECT color FROM tasks WHERE id = ?1 AND user_id = ?2",
+                params![pid, &user.id],
+                |r| r.get::<_, Option<String>>(0),
+            )
             .optional()
         {
             if let Some(c) = p_color {
@@ -1237,15 +1279,15 @@ async fn create_task(
     let max_ord: i64 = match &parent_id {
         Some(pid) => conn
             .query_row(
-                "SELECT COALESCE(MAX(order_index), -1) FROM tasks WHERE parent_id = ?1",
-                params![pid],
+                "SELECT COALESCE(MAX(order_index), -1) FROM tasks WHERE parent_id = ?1 AND user_id = ?2",
+                params![pid, &user.id],
                 |r| r.get(0),
             )
             .unwrap_or(-1),
         None => conn
             .query_row(
-                "SELECT COALESCE(MAX(order_index), -1) FROM tasks WHERE parent_id IS NULL",
-                [],
+                "SELECT COALESCE(MAX(order_index), -1) FROM tasks WHERE parent_id IS NULL AND user_id = ?1",
+                params![&user.id],
                 |r| r.get(0),
             )
             .unwrap_or(-1),
@@ -1292,10 +1334,11 @@ async fn create_task(
     let now = Utc::now().to_rfc3339();
     if let Err(e) = conn.execute(
         "INSERT INTO tasks
-         (id, parent_id, title, description, color, icon, is_project, time, status, order_index, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+         (id, user_id, parent_id, title, description, color, icon, is_project, time, status, order_index, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
             id,
+            &user.id,
             parent_id,
             title,
             desc,
@@ -1320,13 +1363,13 @@ async fn create_task(
         if !items.is_empty() {
             let _ = insert_custom_task_checklist(&conn, &id, items, tpl_id);
         } else if let Some(tid) = tpl_id {
-            let _ = attach_template_inner(&conn, &id, tid, false);
+            let _ = attach_template_inner(&conn, &user.id, &id, tid, false);
         }
     } else if let Some(tid) = tpl_id {
-        let _ = attach_template_inner(&conn, &id, tid, false);
+        let _ = attach_template_inner(&conn, &user.id, &id, tid, false);
     }
 
-    match query_task_by_id(&conn, &id) {
+    match query_task_by_id(&conn, &id, &user.id) {
         Ok(Some(t)) => created(t),
         Ok(None) => err(StatusCode::INTERNAL_SERVER_ERROR, "Tarefa criada não encontrada."),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -1335,9 +1378,14 @@ async fn create_task(
 
 async fn update_task_handler(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -1345,8 +1393,8 @@ async fn update_task_handler(
 
     let existing: Option<(String, String, String, String, bool, Option<String>, Option<String>)> =
         conn.query_row(
-            "SELECT title, description, color, icon, is_project, time, status FROM tasks WHERE id = ?1",
-            params![id],
+            "SELECT title, description, color, icon, is_project, time, status FROM tasks WHERE id = ?1 AND user_id = ?2",
+            params![id, &user.id],
             |r| {
                 Ok((
                     r.get(0)?,
@@ -1424,7 +1472,7 @@ async fn update_task_handler(
     if let Err(e) = conn.execute(
         "UPDATE tasks
          SET title = ?1, description = ?2, color = ?3, icon = ?4, is_project = ?5, time = ?6, status = ?7
-         WHERE id = ?8",
+         WHERE id = ?8 AND user_id = ?9",
         params![
             next_title,
             next_desc,
@@ -1433,7 +1481,8 @@ async fn update_task_handler(
             if next_is_proj { 1 } else { 0 },
             next_time,
             next_status,
-            id
+            id,
+            &user.id
         ],
     ) {
         return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
@@ -1443,7 +1492,7 @@ async fn update_task_handler(
         let _ = propagate_color_recursive(&conn, &id, &next_color);
     }
 
-    match query_task_by_id(&conn, &id) {
+    match query_task_by_id(&conn, &id, &user.id) {
         Ok(Some(t)) => ok(t),
         Ok(None) => err(StatusCode::NOT_FOUND, "Tarefa não encontrada."),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -1452,14 +1501,23 @@ async fn update_task_handler(
 
 async fn delete_task_handler(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
     let exists: Option<String> = conn
-        .query_row("SELECT id FROM tasks WHERE id = ?1", params![id], |r| r.get(0))
+        .query_row(
+            "SELECT id FROM tasks WHERE id = ?1 AND user_id = ?2",
+            params![id, &user.id],
+            |r| r.get(0),
+        )
         .optional()
         .unwrap_or(None);
     if exists.is_none() {
@@ -1473,14 +1531,23 @@ async fn delete_task_handler(
 
 async fn duplicate_task_handler(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
     let parent_id: Option<Option<String>> = conn
-        .query_row("SELECT parent_id FROM tasks WHERE id = ?1", params![id], |r| r.get(0))
+        .query_row(
+            "SELECT parent_id FROM tasks WHERE id = ?1 AND user_id = ?2",
+            params![id, &user.id],
+            |r| r.get(0),
+        )
         .optional()
         .unwrap_or(None);
 
@@ -1489,8 +1556,8 @@ async fn duplicate_task_handler(
         None => return err(StatusCode::NOT_FOUND, "Item não encontrado para duplicar."),
     };
 
-    match duplicate_task_recursive(&conn, &id, pid.as_deref(), true) {
-        Ok(Some(new_id)) => match query_task_by_id(&conn, &new_id) {
+    match duplicate_task_recursive(&conn, &user.id, &id, pid.as_deref(), true) {
+        Ok(Some(new_id)) => match query_task_by_id(&conn, &new_id, &user.id) {
             Ok(Some(t)) => created(t),
             Ok(None) => err(StatusCode::INTERNAL_SERVER_ERROR, "Erro ao recuperar cópia."),
             Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -1502,8 +1569,13 @@ async fn duplicate_task_handler(
 
 async fn reorder_tasks_handler(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -1521,8 +1593,8 @@ async fn reorder_tasks_handler(
                 .and_then(|v| v.as_i64())
                 .unwrap_or(idx as i64);
             let _ = conn.execute(
-                "UPDATE tasks SET order_index = ?1 WHERE id = ?2",
-                params![ord, tid],
+                "UPDATE tasks SET order_index = ?1 WHERE id = ?2 AND user_id = ?3",
+                params![ord, tid, &user.id],
             );
         }
     }
@@ -1532,9 +1604,14 @@ async fn reorder_tasks_handler(
 
 async fn move_task_handler(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let direction = match body.get("direction").and_then(|v| v.as_str()) {
         Some("up") => "up",
         Some("down") => "down",
@@ -1547,7 +1624,11 @@ async fn move_task_handler(
     };
 
     let parent_opt: Option<Option<String>> = conn
-        .query_row("SELECT parent_id FROM tasks WHERE id = ?1", params![id], |r| r.get(0))
+        .query_row(
+            "SELECT parent_id FROM tasks WHERE id = ?1 AND user_id = ?2",
+            params![id, &user.id],
+            |r| r.get(0),
+        )
         .optional()
         .unwrap_or(None);
 
@@ -1559,13 +1640,13 @@ async fn move_task_handler(
     let mut siblings: Vec<String> = match parent_id {
         Some(ref pid) => {
             let mut s = match conn.prepare(
-                "SELECT id FROM tasks WHERE parent_id = ?1 ORDER BY order_index ASC, created_at ASC",
+                "SELECT id FROM tasks WHERE parent_id = ?1 AND user_id = ?2 ORDER BY order_index ASC, created_at ASC",
             ) {
                 Ok(s) => s,
                 Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
             };
             let res = s
-                .query_map(params![pid], |r| r.get(0))
+                .query_map(params![pid, &user.id], |r| r.get(0))
                 .and_then(|rows| rows.collect::<Result<Vec<String>, _>>());
             match res {
                 Ok(v) => v,
@@ -1574,13 +1655,13 @@ async fn move_task_handler(
         }
         None => {
             let mut s = match conn.prepare(
-                "SELECT id FROM tasks WHERE parent_id IS NULL ORDER BY order_index ASC, created_at ASC",
+                "SELECT id FROM tasks WHERE parent_id IS NULL AND user_id = ?1 ORDER BY order_index ASC, created_at ASC",
             ) {
                 Ok(s) => s,
                 Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
             };
             let res = s
-                .query_map([], |r| r.get(0))
+                .query_map(params![&user.id], |r| r.get(0))
                 .and_then(|rows| rows.collect::<Result<Vec<String>, _>>());
             match res {
                 Ok(v) => v,
@@ -1623,12 +1704,19 @@ async fn move_task_handler(
 // TEMPLATES HANDLERS
 // ============================================================
 
-async fn list_templates(State(state): State<Arc<ServerState>>) -> impl IntoResponse {
+async fn list_templates(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
-    match query_all_templates(&conn) {
+    match query_all_templates(&conn, &user.id) {
         Ok(list) => ok(Value::Array(list)),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
@@ -1636,13 +1724,18 @@ async fn list_templates(State(state): State<Arc<ServerState>>) -> impl IntoRespo
 
 async fn get_template(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
-    match query_template_by_id(&conn, &id) {
+    match query_template_by_id(&conn, &id, &user.id) {
         Ok(Some(t)) => ok(t),
         Ok(None) => err(StatusCode::NOT_FOUND, "Template não encontrado."),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -1651,8 +1744,13 @@ async fn get_template(
 
 async fn create_template(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let title = body
         .get("title")
         .and_then(|v| v.as_str())
@@ -1682,8 +1780,8 @@ async fn create_template(
     let id = uid("tpl");
     let now = Utc::now().to_rfc3339();
     if let Err(e) = conn.execute(
-        "INSERT INTO checklist_templates (id, title, description, created_at) VALUES (?1, ?2, ?3, ?4)",
-        params![id, title, desc, now],
+        "INSERT INTO checklist_templates (id, user_id, title, description, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![id, &user.id, title, desc, now],
     ) {
         return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
     }
@@ -1692,7 +1790,7 @@ async fn create_template(
         return err(StatusCode::INTERNAL_SERVER_ERROR, e);
     }
 
-    match query_template_by_id(&conn, &id) {
+    match query_template_by_id(&conn, &id, &user.id) {
         Ok(Some(t)) => created(t),
         Ok(None) => err(StatusCode::INTERNAL_SERVER_ERROR, "Erro ao recuperar template."),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -1701,15 +1799,20 @@ async fn create_template(
 
 async fn update_template(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
 
-    let existing = match query_template_by_id(&conn, &id) {
+    let existing = match query_template_by_id(&conn, &id, &user.id) {
         Ok(Some(t)) => t,
         Ok(None) => return err(StatusCode::NOT_FOUND, "Template não encontrado."),
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -1732,8 +1835,8 @@ async fn update_template(
         .to_string();
 
     if let Err(e) = conn.execute(
-        "UPDATE checklist_templates SET title = ?1, description = ?2 WHERE id = ?3",
-        params![title, desc, id],
+        "UPDATE checklist_templates SET title = ?1, description = ?2 WHERE id = ?3 AND user_id = ?4",
+        params![title, desc, id, &user.id],
     ) {
         return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
     }
@@ -1748,7 +1851,7 @@ async fn update_template(
         }
     }
 
-    match query_template_by_id(&conn, &id) {
+    match query_template_by_id(&conn, &id, &user.id) {
         Ok(Some(t)) => ok(t),
         Ok(None) => err(StatusCode::NOT_FOUND, "Template não encontrado."),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -1757,13 +1860,21 @@ async fn update_template(
 
 async fn delete_template(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
-    match conn.execute("DELETE FROM checklist_templates WHERE id = ?1", params![id]) {
+    match conn.execute(
+        "DELETE FROM checklist_templates WHERE id = ?1 AND user_id = ?2",
+        params![id, &user.id],
+    ) {
         Ok(0) => err(StatusCode::NOT_FOUND, "Template não encontrado."),
         Ok(_) => ok(json!({ "deleted": id })),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
@@ -1776,12 +1887,28 @@ async fn delete_template(
 
 async fn get_task_checklist_handler(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(task_id): Path<String>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
+    let owned: Option<String> = conn
+        .query_row(
+            "SELECT id FROM tasks WHERE id = ?1 AND user_id = ?2",
+            params![&task_id, &user.id],
+            |r| r.get(0),
+        )
+        .optional()
+        .unwrap_or(None);
+    if owned.is_none() {
+        return err(StatusCode::NOT_FOUND, "Tarefa não encontrada.");
+    }
     match query_task_checklist_rows(&conn, &task_id) {
         Ok(rows) => ok(json!({
             "checklist": build_checklist_tree(&rows),
@@ -1793,12 +1920,28 @@ async fn get_task_checklist_handler(
 
 async fn clear_task_checklist_handler(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(task_id): Path<String>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
+    let owned: Option<String> = conn
+        .query_row(
+            "SELECT id FROM tasks WHERE id = ?1 AND user_id = ?2",
+            params![&task_id, &user.id],
+            |r| r.get(0),
+        )
+        .optional()
+        .unwrap_or(None);
+    if owned.is_none() {
+        return err(StatusCode::NOT_FOUND, "Tarefa não encontrada.");
+    }
     if let Err(e) = conn.execute(
         "DELETE FROM task_checklist_items WHERE task_id = ?1",
         params![task_id],
@@ -1814,9 +1957,14 @@ async fn clear_task_checklist_handler(
 
 async fn attach_template_handler(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(task_id): Path<String>,
     Json(body): Json<Value>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let tpl_id = match body.get("templateId").and_then(|v| v.as_str()) {
         Some(s) if !s.trim().is_empty() => s.to_string(),
         _ => return err(StatusCode::BAD_REQUEST, "templateId é obrigatório."),
@@ -1830,7 +1978,18 @@ async fn attach_template_handler(
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
-    match attach_template_inner(&conn, &task_id, &tpl_id, replace) {
+    let owned: Option<String> = conn
+        .query_row(
+            "SELECT id FROM tasks WHERE id = ?1 AND user_id = ?2",
+            params![&task_id, &user.id],
+            |r| r.get(0),
+        )
+        .optional()
+        .unwrap_or(None);
+    if owned.is_none() {
+        return err(StatusCode::NOT_FOUND, "Tarefa não encontrada.");
+    }
+    match attach_template_inner(&conn, &user.id, &task_id, &tpl_id, replace) {
         Ok(data) => ok(data),
         Err(e) => err(StatusCode::BAD_REQUEST, e),
     }
@@ -1838,9 +1997,14 @@ async fn attach_template_handler(
 
 async fn add_task_checklist_item_handler(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(task_id): Path<String>,
     Json(body): Json<Value>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let title = body
         .get("title")
         .and_then(|v| v.as_str())
@@ -1865,6 +2029,17 @@ async fn add_task_checklist_item_handler(
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
+    let owned: Option<String> = conn
+        .query_row(
+            "SELECT id FROM tasks WHERE id = ?1 AND user_id = ?2",
+            params![&task_id, &user.id],
+            |r| r.get(0),
+        )
+        .optional()
+        .unwrap_or(None);
+    if owned.is_none() {
+        return err(StatusCode::NOT_FOUND, "Tarefa não encontrada.");
+    }
 
     let max_idx: i64 = match &parent_item_id {
         Some(pid) => conn
@@ -1926,14 +2101,30 @@ async fn add_task_checklist_item_handler(
 
 async fn toggle_checklist_item_handler(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(item_id): Path<String>,
     Json(body): Json<Value>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let explicit = body.get("isCompleted").and_then(|v| v.as_bool());
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
+    let owned: Option<String> = conn
+        .query_row(
+            "SELECT c.id FROM task_checklist_items c JOIN tasks t ON t.id = c.task_id WHERE c.id = ?1 AND t.user_id = ?2",
+            params![&item_id, &user.id],
+            |r| r.get(0),
+        )
+        .optional()
+        .unwrap_or(None);
+    if owned.is_none() {
+        return err(StatusCode::NOT_FOUND, "Item de checklist não encontrado.");
+    }
     match toggle_checklist_item_inner(&conn, &item_id, explicit) {
         Ok(Some(data)) => ok(data),
         Ok(None) => err(StatusCode::NOT_FOUND, "Item de checklist não encontrado."),
@@ -1943,9 +2134,14 @@ async fn toggle_checklist_item_handler(
 
 async fn update_checklist_item_handler(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(item_id): Path<String>,
     Json(body): Json<Value>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -1953,9 +2149,11 @@ async fn update_checklist_item_handler(
 
     let current: Option<(String, Option<String>, String, i64, Option<String>)> = conn
         .query_row(
-            "SELECT task_id, parent_item_id, title, is_completed, completed_at
-             FROM task_checklist_items WHERE id = ?1",
-            params![item_id],
+            "SELECT c.task_id, c.parent_item_id, c.title, c.is_completed, c.completed_at
+             FROM task_checklist_items c
+             JOIN tasks t ON t.id = c.task_id
+             WHERE c.id = ?1 AND t.user_id = ?2",
+            params![item_id, &user.id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
         .optional()
@@ -2010,8 +2208,13 @@ async fn update_checklist_item_handler(
 
 async fn delete_checklist_item_handler(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(item_id): Path<String>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -2019,8 +2222,11 @@ async fn delete_checklist_item_handler(
 
     let current: Option<(String, Option<String>)> = conn
         .query_row(
-            "SELECT task_id, parent_item_id FROM task_checklist_items WHERE id = ?1",
-            params![item_id],
+            "SELECT c.task_id, c.parent_item_id
+             FROM task_checklist_items c
+             JOIN tasks t ON t.id = c.task_id
+             WHERE c.id = ?1 AND t.user_id = ?2",
+            params![item_id, &user.id],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
