@@ -48,20 +48,64 @@ function Refresh-SessionPath {
     $env:Path = $combined
 }
 
+function Get-ExpectedVersion {
+    $tauriConf = Join-Path $ProjectDir "src-tauri\tauri.conf.json"
+    if (Test-Path $tauriConf) {
+        try {
+            $json = Get-Content -Path $tauriConf -Raw | ConvertFrom-Json
+            if ($json.version) { return [string]$json.version }
+        } catch {}
+    }
+    $pkgJson = Join-Path $ProjectDir "package.json"
+    if (Test-Path $pkgJson) {
+        try {
+            $json = Get-Content -Path $pkgJson -Raw | ConvertFrom-Json
+            if ($json.version) { return [string]$json.version }
+        } catch {}
+    }
+    return $null
+}
+
+function Get-LatestSourceWriteUtc {
+    $latest = [DateTime]::MinValue
+    $watchFiles = @(
+        (Join-Path $ProjectDir "package.json"),
+        (Join-Path $ProjectDir "index.html"),
+        (Join-Path $ProjectDir "src-tauri\tauri.conf.json"),
+        (Join-Path $ProjectDir "src-tauri\Cargo.toml")
+    )
+    foreach ($f in $watchFiles) {
+        if (Test-Path $f) {
+            $t = (Get-Item $f).LastWriteTimeUtc
+            if ($t -gt $latest) { $latest = $t }
+        }
+    }
+    $watchDirs = @(
+        (Join-Path $ProjectDir "src"),
+        (Join-Path $ProjectDir "src-tauri\src")
+    )
+    foreach ($d in $watchDirs) {
+        if (Test-Path $d) {
+            $item = Get-ChildItem -Path $d -Recurse -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+            if ($item -and $item.LastWriteTimeUtc -gt $latest) { $latest = $item.LastWriteTimeUtc }
+        }
+    }
+    return $latest
+}
+
 function Find-ExistingInstaller {
-    if (Test-Path $DistInstallerDir) {
-        $nsis = Get-ChildItem -Path $DistInstallerDir -Filter "*-setup.exe" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-        if ($nsis) { return $nsis.FullName }
-        $msi = Get-ChildItem -Path $DistInstallerDir -Filter "*.msi" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-        if ($msi) { return $msi.FullName }
-    }
-    if (Test-Path $NsisBundleDir) {
-        $nsis = Get-ChildItem -Path $NsisBundleDir -Filter "*-setup.exe" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-        if ($nsis) { return $nsis.FullName }
-    }
-    if (Test-Path $MsiBundleDir) {
-        $msi = Get-ChildItem -Path $MsiBundleDir -Filter "*.msi" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-        if ($msi) { return $msi.FullName }
+    $expectedVer = Get-ExpectedVersion
+    $latestSrcUtc = Get-LatestSourceWriteUtc
+    $setupPattern = if ($expectedVer) { "*_${expectedVer}_*-setup.exe" } else { "*-setup.exe" }
+    $msiPattern = if ($expectedVer) { "*_${expectedVer}_*.msi" } else { "*.msi" }
+
+    $searchDirs = @($DistInstallerDir, $NsisBundleDir, $MsiBundleDir)
+    foreach ($dir in $searchDirs) {
+        if (-not (Test-Path $dir)) { continue }
+        $nsis = Get-ChildItem -Path $dir -Filter $setupPattern -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+        if ($nsis -and $nsis.LastWriteTimeUtc -ge $latestSrcUtc) { return $nsis.FullName }
+        $msi = Get-ChildItem -Path $dir -Filter $msiPattern -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+        if ($msi -and $msi.LastWriteTimeUtc -ge $latestSrcUtc) { return $msi.FullName }
     }
     return $null
 }
@@ -217,18 +261,23 @@ try {
         Pop-Location
     }
 
-    # Copiar instaladores gerados para dist-installer/
+    # Copiar instaladores gerados para dist-installer/ (limpando versoes antigas antes)
     Write-Step "Organizando instaladores portateis em dist-installer\..."
     New-Item -ItemType Directory -Path $DistInstallerDir -Force | Out-Null
+    Get-ChildItem -Path $DistInstallerDir -Include "*-setup.exe","*.msi","Prometheus-Portable.exe" -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+
+    $expectedVer = Get-ExpectedVersion
+    $nsisFilter = if ($expectedVer) { "*_${expectedVer}_*.exe" } else { "*.exe" }
+    $msiFilter = if ($expectedVer) { "*_${expectedVer}_*.msi" } else { "*.msi" }
 
     if (Test-Path $NsisBundleDir) {
-        Get-ChildItem -Path $NsisBundleDir -Filter "*.exe" | ForEach-Object {
+        Get-ChildItem -Path $NsisBundleDir -Filter $nsisFilter | ForEach-Object {
             Copy-Item $_.FullName -Destination $DistInstallerDir -Force
             Write-Ok "Copiado: $($_.Name)"
         }
     }
     if (Test-Path $MsiBundleDir) {
-        Get-ChildItem -Path $MsiBundleDir -Filter "*.msi" | ForEach-Object {
+        Get-ChildItem -Path $MsiBundleDir -Filter $msiFilter | ForEach-Object {
             Copy-Item $_.FullName -Destination $DistInstallerDir -Force
             Write-Ok "Copiado: $($_.Name)"
         }
