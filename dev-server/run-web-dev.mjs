@@ -2,6 +2,7 @@
  * Inicia simultaneamente o servidor local SQLite de dev e o Vite para preview em navegador.
  */
 import { spawn } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -13,11 +14,17 @@ const api = spawn(process.execPath, [path.join(__dirname, "server.mjs")], {
   stdio: "inherit",
 });
 
-const viteCmd = process.platform === "win32" ? "npx.cmd" : "npx";
-const vite = spawn(viteCmd, ["vite"], {
-  cwd: rootDir,
-  stdio: "inherit",
-});
+const viteBin = path.join(rootDir, "node_modules", "vite", "bin", "vite.js");
+const vite = fs.existsSync(viteBin)
+  ? spawn(process.execPath, [viteBin], {
+      cwd: rootDir,
+      stdio: "inherit",
+    })
+  : spawn("npx", ["vite"], {
+      cwd: rootDir,
+      stdio: "inherit",
+      shell: process.platform === "win32",
+    });
 
 function shutdown() {
   api.kill();
