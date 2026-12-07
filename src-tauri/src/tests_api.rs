@@ -1,3 +1,4 @@
+use crate::auth::require_auth_user;
 use crate::server::ServerState;
 use axum::{
     extract::{Path, Query, State},
@@ -206,20 +207,27 @@ struct ProxyQuery {
     timeout: Option<u64>,
 }
 
-async fn list_projects(State(state): State<Arc<ServerState>>) -> impl IntoResponse {
+async fn list_projects(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
     let mut stmt = match conn.prepare(
         "SELECT id, name, description, icon, is_default, created_at, updated_at
-         FROM test_projects ORDER BY is_default DESC, name ASC",
+         FROM test_projects WHERE user_id = ?1 ORDER BY is_default DESC, name ASC",
     ) {
         Ok(s) => s,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     };
     let rows: Vec<Value> = stmt
-        .query_map([], |r| {
+        .query_map(params![&user.id], |r| {
             Ok(json!({
                 "id": r.get::<_, String>(0)?,
                 "name": r.get::<_, String>(1)?,
@@ -238,8 +246,13 @@ async fn list_projects(State(state): State<Arc<ServerState>>) -> impl IntoRespon
 
 async fn create_project(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let name = body.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
     if name.is_empty() {
         return err(StatusCode::BAD_REQUEST, "O nome do projeto é obrigatório.");
@@ -265,11 +278,14 @@ async fn create_project(
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
     if is_default == 1 {
-        let _ = conn.execute("UPDATE test_projects SET is_default = 0", []);
+        let _ = conn.execute(
+            "UPDATE test_projects SET is_default = 0 WHERE user_id = ?1",
+            params![&user.id],
+        );
     }
     if let Err(e) = conn.execute(
-        "INSERT INTO test_projects (id, name, description, icon, is_default) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![id, name, desc, icon, is_default],
+        "INSERT INTO test_projects (id, user_id, name, description, icon, is_default) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![id, &user.id, name, desc, icon, is_default],
     ) {
         return err(StatusCode::BAD_REQUEST, format!("Erro ao criar projeto: {e}"));
     }
@@ -285,9 +301,14 @@ async fn create_project(
 
 async fn update_project(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -303,11 +324,14 @@ async fn update_project(
         0
     };
     if is_default == 1 {
-        let _ = conn.execute("UPDATE test_projects SET is_default = 0", []);
+        let _ = conn.execute(
+            "UPDATE test_projects SET is_default = 0 WHERE user_id = ?1",
+            params![&user.id],
+        );
     }
     if let Err(e) = conn.execute(
-        "UPDATE test_projects SET name = ?1, description = ?2, icon = ?3, is_default = ?4, updated_at = CURRENT_TIMESTAMP WHERE id = ?5",
-        params![name, desc, icon, is_default, id],
+        "UPDATE test_projects SET name = ?1, description = ?2, icon = ?3, is_default = ?4, updated_at = CURRENT_TIMESTAMP WHERE id = ?5 AND user_id = ?6",
+        params![name, desc, icon, is_default, id, &user.id],
     ) {
         return err(StatusCode::BAD_REQUEST, e.to_string());
     }
@@ -323,19 +347,31 @@ async fn update_project(
 
 async fn delete_project(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
     let total: i64 = conn
-        .query_row("SELECT COUNT(*) FROM test_projects", [], |r| r.get(0))
+        .query_row(
+            "SELECT COUNT(*) FROM test_projects WHERE user_id = ?1",
+            params![&user.id],
+            |r| r.get(0),
+        )
         .unwrap_or(0);
     if total <= 1 {
         return err(StatusCode::BAD_REQUEST, "Não é possível excluir o único projeto cadastrado.");
     }
-    let _ = conn.execute("DELETE FROM test_projects WHERE id = ?1", params![id]);
+    let _ = conn.execute(
+        "DELETE FROM test_projects WHERE id = ?1 AND user_id = ?2",
+        params![id, &user.id],
+    );
     (StatusCode::OK, Json(json!({ "ok": true, "success": true })))
 }
 
@@ -473,29 +509,34 @@ fn save_endpoints_list(conn: &Connection, module_id: &str, endpoints: &[Value]) 
 
 async fn list_modules(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Query(q): Query<FilterQuery>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
     let project = q.project_id.or(q.project).unwrap_or_default();
     let sql = if !project.is_empty() && project != "ALL" {
-        format!("{MODULE_SELECT} WHERE project_id = ?1 ORDER BY order_index ASC, name ASC")
+        format!("{MODULE_SELECT} WHERE user_id = ?1 AND project_id = ?2 ORDER BY order_index ASC, name ASC")
     } else {
-        format!("{MODULE_SELECT} ORDER BY order_index ASC, name ASC")
+        format!("{MODULE_SELECT} WHERE user_id = ?1 ORDER BY order_index ASC, name ASC")
     };
     let mut stmt = match conn.prepare(&sql) {
         Ok(s) => s,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     };
     let rows: Vec<Value> = if !project.is_empty() && project != "ALL" {
-        stmt.query_map(params![project], |r| hydrate_module_row(&conn, r))
+        stmt.query_map(params![&user.id, project], |r| hydrate_module_row(&conn, r))
             .ok()
             .map(|it| it.filter_map(|x| x.ok()).collect())
             .unwrap_or_default()
     } else {
-        stmt.query_map([], |r| hydrate_module_row(&conn, r))
+        stmt.query_map(params![&user.id], |r| hydrate_module_row(&conn, r))
             .ok()
             .map(|it| it.filter_map(|x| x.ok()).collect())
             .unwrap_or_default()
@@ -505,15 +546,20 @@ async fn list_modules(
 
 async fn get_module(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
-    let sql = format!("{MODULE_SELECT} WHERE id = ?1");
+    let sql = format!("{MODULE_SELECT} WHERE id = ?1 AND user_id = ?2");
     let found = conn
-        .query_row(&sql, params![id], |r| hydrate_module_row(&conn, r))
+        .query_row(&sql, params![id, &user.id], |r| hydrate_module_row(&conn, r))
         .optional()
         .unwrap_or(None);
     match found {
@@ -524,8 +570,13 @@ async fn get_module(
 
 async fn create_module(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -558,14 +609,14 @@ async fn create_module(
 
     if let Err(e) = conn.execute(
         "INSERT INTO test_modules (
-            id, name, category, description, route, method,
+            id, user_id, name, category, description, route, method,
             expected_status, acceptable_statuses, query_params,
             auth_type, auth_key_var, auth_header_name, schema_definition,
             timeout_ms, is_active, is_locked, order_index,
             project_id, base_route, global_path_params
-         ) VALUES (?1, ?2, ?3, ?4, ?5, 'GET', ?6, ?7, '[]', ?8, ?9, ?10, '{}', ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'GET', ?7, ?8, '[]', ?9, ?10, ?11, '{}', ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
         params![
-            id, name, category, description, route,
+            id, &user.id, name, category, description, route,
             expected_status, acceptable,
             auth_type, auth_key_var, auth_header,
             timeout_ms, is_active, is_locked, order_index,
@@ -579,24 +630,33 @@ async fn create_module(
         save_endpoints_list(&conn, &id, eps);
     }
 
-    let sql = format!("{MODULE_SELECT} WHERE id = ?1");
+    let sql = format!("{MODULE_SELECT} WHERE id = ?1 AND user_id = ?2");
     let created = conn
-        .query_row(&sql, params![id], |r| hydrate_module_row(&conn, r))
+        .query_row(&sql, params![id, &user.id], |r| hydrate_module_row(&conn, r))
         .unwrap_or_else(|_| json!({ "id": id }));
     (StatusCode::CREATED, Json(json!({ "ok": true, "success": true, "data": created })))
 }
 
 async fn update_module(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
     let locked: Option<i64> = conn
-        .query_row("SELECT is_locked FROM test_modules WHERE id = ?1", params![id], |r| r.get(0))
+        .query_row(
+            "SELECT is_locked FROM test_modules WHERE id = ?1 AND user_id = ?2",
+            params![id, &user.id],
+            |r| r.get(0),
+        )
         .optional()
         .unwrap_or(None);
     match locked {
@@ -630,12 +690,12 @@ async fn update_module(
             expected_status = ?5, acceptable_statuses = ?6, auth_type = ?7, auth_key_var = ?8,
             auth_header_name = ?9, timeout_ms = ?10, is_active = ?11, is_locked = ?12,
             project_id = ?13, base_route = ?14, global_path_params = ?15, updated_at = CURRENT_TIMESTAMP
-         WHERE id = ?16",
+         WHERE id = ?16 AND user_id = ?17",
         params![
             name, category, description, route,
             expected_status, acceptable, auth_type, auth_key_var,
             auth_header, timeout_ms, is_active, is_locked,
-            project_id, base_route, global_params, id
+            project_id, base_route, global_params, id, &user.id
         ],
     ) {
         return err(StatusCode::BAD_REQUEST, e.to_string());
@@ -645,24 +705,33 @@ async fn update_module(
         save_endpoints_list(&conn, &id, eps);
     }
 
-    let sql = format!("{MODULE_SELECT} WHERE id = ?1");
+    let sql = format!("{MODULE_SELECT} WHERE id = ?1 AND user_id = ?2");
     let updated = conn
-        .query_row(&sql, params![id], |r| hydrate_module_row(&conn, r))
+        .query_row(&sql, params![id, &user.id], |r| hydrate_module_row(&conn, r))
         .unwrap_or_else(|_| json!({ "id": id }));
     (StatusCode::OK, Json(json!({ "ok": true, "success": true, "data": updated })))
 }
 
 async fn toggle_module_lock(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
     let current: Option<i64> = conn
-        .query_row("SELECT is_locked FROM test_modules WHERE id = ?1", params![id], |r| r.get(0))
+        .query_row(
+            "SELECT is_locked FROM test_modules WHERE id = ?1 AND user_id = ?2",
+            params![id, &user.id],
+            |r| r.get(0),
+        )
         .optional()
         .unwrap_or(None);
     let curr = match current {
@@ -675,27 +744,32 @@ async fn toggle_module_lock(
         _ => if curr == 0 { 1 } else { 0 },
     };
     let _ = conn.execute(
-        "UPDATE test_modules SET is_locked = ?1, updated_at = CURRENT_TIMESTAMP WHERE id = ?2",
-        params![next, id],
+        "UPDATE test_modules SET is_locked = ?1, updated_at = CURRENT_TIMESTAMP WHERE id = ?2 AND user_id = ?3",
+        params![next, id, &user.id],
     );
-    let sql = format!("{MODULE_SELECT} WHERE id = ?1");
+    let sql = format!("{MODULE_SELECT} WHERE id = ?1 AND user_id = ?2");
     let updated = conn
-        .query_row(&sql, params![id], |r| hydrate_module_row(&conn, r))
+        .query_row(&sql, params![id, &user.id], |r| hydrate_module_row(&conn, r))
         .unwrap_or_else(|_| json!({ "id": id, "is_locked": next }));
     (StatusCode::OK, Json(json!({ "ok": true, "success": true, "data": updated })))
 }
 
 async fn duplicate_module(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
-    let sql = format!("{MODULE_SELECT} WHERE id = ?1");
+    let sql = format!("{MODULE_SELECT} WHERE id = ?1 AND user_id = ?2");
     let orig = match conn
-        .query_row(&sql, params![id], |r| hydrate_module_row(&conn, r))
+        .query_row(&sql, params![id, &user.id], |r| hydrate_module_row(&conn, r))
         .optional()
         .unwrap_or(None)
     {
@@ -706,19 +780,19 @@ async fn duplicate_module(
     let new_name = format!("{} (Cópia)", orig.get("name").and_then(|v| v.as_str()).unwrap_or("Módulo"));
     let _ = conn.execute(
         "INSERT INTO test_modules (
-            id, name, category, description, route, method,
+            id, user_id, name, category, description, route, method,
             expected_status, acceptable_statuses, query_params,
             auth_type, auth_key_var, auth_header_name, schema_definition,
             timeout_ms, is_active, is_locked, order_index,
             project_id, base_route, global_path_params
          )
-         SELECT ?1, ?2, category, description, route, method,
+         SELECT ?1, ?2, ?3, category, description, route, method,
                 expected_status, acceptable_statuses, query_params,
                 auth_type, auth_key_var, auth_header_name, schema_definition,
                 timeout_ms, is_active, 0, order_index + 1,
                 project_id, base_route, global_path_params
-         FROM test_modules WHERE id = ?3",
-        params![new_id, new_name, id],
+         FROM test_modules WHERE id = ?4 AND user_id = ?2",
+        params![new_id, &user.id, new_name, id],
     );
     if let Some(eps) = orig.get("endpoints").and_then(|v| v.as_array()) {
         let cloned: Vec<Value> = eps
@@ -735,35 +809,54 @@ async fn duplicate_module(
         save_endpoints_list(&conn, &new_id, &cloned);
     }
     let created = conn
-        .query_row(&sql, params![new_id], |r| hydrate_module_row(&conn, r))
+        .query_row(&sql, params![new_id, &user.id], |r| hydrate_module_row(&conn, r))
         .unwrap_or_else(|_| json!({ "id": new_id }));
     (StatusCode::CREATED, Json(json!({ "ok": true, "success": true, "data": created })))
 }
 
 async fn delete_module(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
     let locked: Option<i64> = conn
-        .query_row("SELECT is_locked FROM test_modules WHERE id = ?1", params![id], |r| r.get(0))
+        .query_row(
+            "SELECT is_locked FROM test_modules WHERE id = ?1 AND user_id = ?2",
+            params![id, &user.id],
+            |r| r.get(0),
+        )
         .optional()
         .unwrap_or(None);
     if locked == Some(1) {
         return err(StatusCode::LOCKED, "Este módulo está travado e não pode ser excluído. Destrave-o primeiro.");
     }
-    let _ = conn.execute("DELETE FROM test_module_endpoints WHERE module_id = ?1", params![id]);
-    let _ = conn.execute("DELETE FROM test_modules WHERE id = ?1", params![id]);
+    if locked.is_some() {
+        let _ = conn.execute("DELETE FROM test_module_endpoints WHERE module_id = ?1", params![id]);
+        let _ = conn.execute(
+            "DELETE FROM test_modules WHERE id = ?1 AND user_id = ?2",
+            params![id, &user.id],
+        );
+    }
     (StatusCode::OK, Json(json!({ "ok": true, "success": true })))
 }
 
 async fn list_credentials(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Query(q): Query<FilterQuery>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -771,10 +864,10 @@ async fn list_credentials(
     let project = q.project_id.or(q.project).unwrap_or_default();
     let sql = if !project.is_empty() && project != "ALL" {
         "SELECT id, var_name, key_value, description, project_id, created_at, updated_at
-         FROM api_credentials WHERE project_id = 'all' OR project_id = ?1 ORDER BY var_name ASC"
+         FROM api_credentials WHERE user_id = ?1 AND (project_id = 'all' OR project_id = ?2) ORDER BY var_name ASC"
     } else {
         "SELECT id, var_name, key_value, description, project_id, created_at, updated_at
-         FROM api_credentials ORDER BY var_name ASC"
+         FROM api_credentials WHERE user_id = ?1 ORDER BY var_name ASC"
     };
     let mut stmt = match conn.prepare(sql) {
         Ok(s) => s,
@@ -792,17 +885,22 @@ async fn list_credentials(
         }))
     };
     let rows: Vec<Value> = if !project.is_empty() && project != "ALL" {
-        stmt.query_map(params![project], map_row).ok().map(|i| i.filter_map(|x| x.ok()).collect()).unwrap_or_default()
+        stmt.query_map(params![&user.id, project], map_row).ok().map(|i| i.filter_map(|x| x.ok()).collect()).unwrap_or_default()
     } else {
-        stmt.query_map([], map_row).ok().map(|i| i.filter_map(|x| x.ok()).collect()).unwrap_or_default()
+        stmt.query_map(params![&user.id], map_row).ok().map(|i| i.filter_map(|x| x.ok()).collect()).unwrap_or_default()
     };
     (StatusCode::OK, Json(json!({ "ok": true, "success": true, "data": rows })))
 }
 
 async fn save_credential(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let var_name: String = body
         .get("var_name")
         .and_then(|v| v.as_str())
@@ -823,13 +921,13 @@ async fn save_credential(
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
     if let Err(e) = conn.execute(
-        "INSERT INTO api_credentials (var_name, key_value, description, project_id)
-         VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT(var_name) DO UPDATE SET
+        "INSERT INTO api_credentials (user_id, var_name, key_value, description, project_id)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(user_id, var_name) DO UPDATE SET
             key_value = excluded.key_value,
             description = excluded.description,
             updated_at = CURRENT_TIMESTAMP",
-        params![var_name, key_value, description, project_id],
+        params![&user.id, var_name, key_value, description, project_id],
     ) {
         return err(StatusCode::BAD_REQUEST, e.to_string());
     }
@@ -842,20 +940,33 @@ async fn save_credential(
 
 async fn delete_credential(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(id): Path<i64>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
-    let _ = conn.execute("DELETE FROM api_credentials WHERE id = ?1", params![id]);
+    let _ = conn.execute(
+        "DELETE FROM api_credentials WHERE id = ?1 AND user_id = ?2",
+        params![id, &user.id],
+    );
     (StatusCode::OK, Json(json!({ "ok": true, "success": true })))
 }
 
 async fn list_environments(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Query(q): Query<FilterQuery>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -863,10 +974,10 @@ async fn list_environments(
     let project = q.project_id.or(q.project).unwrap_or_default();
     let sql = if !project.is_empty() && project != "ALL" {
         "SELECT id, name, type, base_url, is_default, project_id, created_at
-         FROM test_environments WHERE project_id = ?1 ORDER BY is_default DESC, id ASC"
+         FROM test_environments WHERE user_id = ?1 AND project_id = ?2 ORDER BY is_default DESC, id ASC"
     } else {
         "SELECT id, name, type, base_url, is_default, project_id, created_at
-         FROM test_environments ORDER BY is_default DESC, id ASC"
+         FROM test_environments WHERE user_id = ?1 ORDER BY is_default DESC, id ASC"
     };
     let mut stmt = match conn.prepare(sql) {
         Ok(s) => s,
@@ -884,14 +995,14 @@ async fn list_environments(
         }))
     };
     let rows: Vec<Value> = if !project.is_empty() && project != "ALL" {
-        stmt.query_map(params![project], map_row).ok().map(|i| i.filter_map(|x| x.ok()).collect()).unwrap_or_default()
+        stmt.query_map(params![&user.id, project], map_row).ok().map(|i| i.filter_map(|x| x.ok()).collect()).unwrap_or_default()
     } else {
-        stmt.query_map([], map_row).ok().map(|i| i.filter_map(|x| x.ok()).collect()).unwrap_or_default()
+        stmt.query_map(params![&user.id], map_row).ok().map(|i| i.filter_map(|x| x.ok()).collect()).unwrap_or_default()
     };
     (StatusCode::OK, Json(json!({ "ok": true, "success": true, "data": rows })))
 }
 
-fn upsert_env(conn: &Connection, id: Option<i64>, body: &Value) -> Result<Value, String> {
+fn upsert_env(conn: &Connection, user_id: &str, id: Option<i64>, body: &Value) -> Result<Value, String> {
     let name = body.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
     let env_type = body.get("type").and_then(|v| v.as_str()).unwrap_or("LOCAL");
     let raw_url = body.get("base_url").and_then(|v| v.as_str()).unwrap_or("").trim().trim_end_matches('/');
@@ -903,19 +1014,22 @@ fn upsert_env(conn: &Connection, id: Option<i64>, body: &Value) -> Result<Value,
     let project_id = body.get("project_id").and_then(|v| v.as_str()).unwrap_or("site");
     let is_default = if body.get("is_default").and_then(|v| v.as_i64()).unwrap_or(0) != 0 { 1 } else { 0 };
     if is_default == 1 {
-        let _ = conn.execute("UPDATE test_environments SET is_default = 0 WHERE project_id = ?1", params![project_id]);
+        let _ = conn.execute(
+            "UPDATE test_environments SET is_default = 0 WHERE user_id = ?1 AND project_id = ?2",
+            params![user_id, project_id],
+        );
     }
     let final_id = if let Some(eid) = id {
         conn.execute(
-            "UPDATE test_environments SET name = ?1, type = ?2, base_url = ?3, is_default = ?4, project_id = ?5 WHERE id = ?6",
-            params![name, env_type, clean_url, is_default, project_id, eid],
+            "UPDATE test_environments SET name = ?1, type = ?2, base_url = ?3, is_default = ?4, project_id = ?5 WHERE id = ?6 AND user_id = ?7",
+            params![name, env_type, clean_url, is_default, project_id, eid, user_id],
         )
         .map_err(|e| e.to_string())?;
         eid
     } else {
         conn.execute(
-            "INSERT INTO test_environments (name, type, base_url, is_default, project_id) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![name, env_type, clean_url, is_default, project_id],
+            "INSERT INTO test_environments (user_id, name, type, base_url, is_default, project_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![user_id, name, env_type, clean_url, is_default, project_id],
         )
         .map_err(|e| e.to_string())?;
         conn.last_insert_rowid()
@@ -931,14 +1045,19 @@ fn upsert_env(conn: &Connection, id: Option<i64>, body: &Value) -> Result<Value,
 
 async fn save_environment(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let id = body.get("id").and_then(|v| v.as_i64());
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
-    match upsert_env(&conn, id, &body) {
+    match upsert_env(&conn, &user.id, id, &body) {
         Ok(data) => (StatusCode::OK, Json(json!({ "ok": true, "success": true, "data": data }))),
         Err(e) => err(StatusCode::BAD_REQUEST, e),
     }
@@ -946,14 +1065,19 @@ async fn save_environment(
 
 async fn update_environment(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(id): Path<i64>,
     Json(body): Json<Value>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
-    match upsert_env(&conn, Some(id), &body) {
+    match upsert_env(&conn, &user.id, Some(id), &body) {
         Ok(data) => (StatusCode::OK, Json(json!({ "ok": true, "success": true, "data": data }))),
         Err(e) => err(StatusCode::BAD_REQUEST, e),
     }
@@ -961,18 +1085,27 @@ async fn update_environment(
 
 async fn delete_environment(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(id): Path<i64>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
-    let _ = conn.execute("DELETE FROM test_environments WHERE id = ?1", params![id]);
+    let _ = conn.execute(
+        "DELETE FROM test_environments WHERE id = ?1 AND user_id = ?2",
+        params![id, &user.id],
+    );
     (StatusCode::OK, Json(json!({ "ok": true, "success": true })))
 }
 
 fn resolve_auth_headers(
     conn: &Connection,
+    user_id: &str,
     auth_type: &str,
     key_var: &str,
     header_name: &str,
@@ -986,8 +1119,8 @@ fn resolve_auth_headers(
     let norm_var = key_var.trim();
     let val: Option<String> = if !norm_var.is_empty() {
         conn.query_row(
-            "SELECT key_value FROM api_credentials WHERE UPPER(var_name) = UPPER(?1)",
-            params![norm_var],
+            "SELECT key_value FROM api_credentials WHERE user_id = ?1 AND UPPER(var_name) = UPPER(?2)",
+            params![user_id, norm_var],
             |r| r.get::<_, String>(0),
         )
         .optional()
@@ -1034,15 +1167,20 @@ fn resolve_auth_headers(
 
 async fn proxy_get(
     State(state): State<Arc<ServerState>>,
+    req_headers: HeaderMap,
     Query(q): Query<ProxyQuery>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &req_headers) {
+        Ok(u) => u,
+        Err(e) => return e.into_response(),
+    };
     let connect = match q.connect {
         Some(c) if !c.is_empty() => c,
-        _ => return (StatusCode::BAD_REQUEST, [(header::CONTENT_TYPE, "application/json".to_string())], json!({"success":false,"message":"Parâmetro connect ausente"}).to_string()),
+        _ => return (StatusCode::BAD_REQUEST, [(header::CONTENT_TYPE, "application/json".to_string())], json!({"success":false,"message":"Parâmetro connect ausente"}).to_string()).into_response(),
     };
     let decoded = match B64.decode(connect.as_bytes()) {
         Ok(b) => String::from_utf8_lossy(&b).to_string(),
-        Err(e) => return (StatusCode::BAD_REQUEST, [(header::CONTENT_TYPE, "application/json".to_string())], json!({"success":false,"message":format!("Base64 inválido: {e}")}).to_string()),
+        Err(e) => return (StatusCode::BAD_REQUEST, [(header::CONTENT_TYPE, "application/json".to_string())], json!({"success":false,"message":format!("Base64 inválido: {e}")}).to_string()).into_response(),
     };
 
     let auth_type = q.auth_type.or(q.type_alias).unwrap_or_else(|| "NONE".to_string());
@@ -1053,9 +1191,9 @@ async fn proxy_get(
     let headers = {
         let conn = match state.db.lock_conn() {
             Ok(c) => c,
-            Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, [(header::CONTENT_TYPE, "application/json".to_string())], json!({"success":false,"message":e}).to_string()),
+            Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, [(header::CONTENT_TYPE, "application/json".to_string())], json!({"success":false,"message":e}).to_string()).into_response(),
         };
-        match resolve_auth_headers(&conn, &auth_type, &key_var, &header_name) {
+        match resolve_auth_headers(&conn, &user.id, &auth_type, &key_var, &header_name) {
             Ok((h, _)) => h,
             Err(_) => {
                 let mut h = HeaderMap::new();
@@ -1067,7 +1205,7 @@ async fn proxy_get(
 
     let client = match reqwest::Client::builder().timeout(Duration::from_millis(timeout_ms)).build() {
         Ok(c) => c,
-        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, [(header::CONTENT_TYPE, "application/json".to_string())], json!({"success":false,"message":e.to_string()}).to_string()),
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, [(header::CONTENT_TYPE, "application/json".to_string())], json!({"success":false,"message":e.to_string()}).to_string()).into_response(),
     };
 
     match client.get(&decoded).headers(headers).send().await {
@@ -1080,7 +1218,7 @@ async fn proxy_get(
                 .unwrap_or("application/json; charset=utf-8")
                 .to_string();
             let body = resp.text().await.unwrap_or_default();
-            (status, [(header::CONTENT_TYPE, ct)], body)
+            (status, [(header::CONTENT_TYPE, ct)], body).into_response()
         }
         Err(e) => {
             let status = if e.is_timeout() { StatusCode::GATEWAY_TIMEOUT } else { StatusCode::BAD_GATEWAY };
@@ -1089,6 +1227,7 @@ async fn proxy_get(
                 [(header::CONTENT_TYPE, "application/json".to_string())],
                 json!({ "success": false, "message": format!("Erro ao consultar a API: {e}") }).to_string(),
             )
+                .into_response()
         }
     }
 }
@@ -1219,8 +1358,13 @@ fn infer_json_schema(val: &Value) -> Value {
 
 async fn infer_schema(
     State(state): State<Arc<ServerState>>,
+    req_headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &req_headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let target_url = match body.get("targetUrl").and_then(|v| v.as_str()) {
         Some(u) if !u.trim().is_empty() => u.trim().to_string(),
         _ => return err(StatusCode::BAD_REQUEST, "URL de destino não informada"),
@@ -1235,7 +1379,7 @@ async fn infer_schema(
             Ok(c) => c,
             Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
         };
-        match resolve_auth_headers(&conn, &auth_type, &key_var, &header_name) {
+        match resolve_auth_headers(&conn, &user.id, &auth_type, &key_var, &header_name) {
             Ok(res) => res,
             Err(msg) => return (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "success": false, "authError": true, "message": msg }))),
         }
@@ -1294,8 +1438,13 @@ async fn infer_schema(
 
 async fn list_runs(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Query(q): Query<FilterQuery>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -1305,8 +1454,8 @@ async fn list_runs(
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     let offset = q.offset.unwrap_or(0).max(0);
 
-    let mut conds = Vec::new();
-    let mut bind_vals: Vec<String> = Vec::new();
+    let mut conds = vec!["user_id = ?1".to_string()];
+    let mut bind_vals: Vec<String> = vec![user.id.clone()];
     if !project.is_empty() && project != "ALL" {
         conds.push(format!("project_id = ?{}", bind_vals.len() + 1));
         bind_vals.push(project);
@@ -1315,7 +1464,7 @@ async fn list_runs(
         conds.push(format!("server_type = ?{}", bind_vals.len() + 1));
         bind_vals.push(server);
     }
-    let where_clause = if conds.is_empty() { String::new() } else { format!("WHERE {}", conds.join(" AND ")) };
+    let where_clause = format!("WHERE {}", conds.join(" AND "));
     let sql = format!(
         "SELECT id, module_id, module_name, module_type, server_type, server_host, project_id,
                 status, passed_count, warning_count, failed_count, duration_ms, created_at
@@ -1352,8 +1501,13 @@ async fn list_runs(
 
 async fn get_run_by_id(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(id): Path<i64>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -1362,8 +1516,8 @@ async fn get_run_by_id(
         .query_row(
             "SELECT id, module_id, module_name, module_type, server_type, server_host, project_id,
                     status, passed_count, warning_count, failed_count, duration_ms, logs_json, created_at
-             FROM test_runs WHERE id = ?1",
-            params![id],
+             FROM test_runs WHERE id = ?1 AND user_id = ?2",
+            params![id, &user.id],
             |r| {
                 let logs_raw: String = r.get(12)?;
                 let logs: Value = serde_json::from_str(&logs_raw).unwrap_or_else(|_| json!([]));
@@ -1395,8 +1549,13 @@ async fn get_run_by_id(
 
 async fn save_run(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Json(b): Json<Value>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -1416,10 +1575,10 @@ async fn save_run(
 
     if let Err(e) = conn.execute(
         "INSERT INTO test_runs (
-            module_id, module_name, module_type, server_type, server_host, project_id,
+            user_id, module_id, module_name, module_type, server_type, server_host, project_id,
             status, passed_count, warning_count, failed_count, duration_ms, logs_json
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-        params![module_id, module_name, module_type, server_type, server_host, project_id, status, passed, warning, failed, duration, logs],
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        params![&user.id, module_id, module_name, module_type, server_type, server_host, project_id, status, passed, warning, failed, duration, logs],
     ) {
         return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
     }
@@ -1429,16 +1588,21 @@ async fn save_run(
 
 async fn clear_runs(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Query(q): Query<FilterQuery>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
     let project = q.project_id.or(q.project).unwrap_or_default();
     let server = q.server_type.unwrap_or_default().to_uppercase();
-    let mut conds = Vec::new();
-    let mut bind_vals: Vec<String> = Vec::new();
+    let mut conds = vec!["user_id = ?1".to_string()];
+    let mut bind_vals: Vec<String> = vec![user.id.clone()];
     if !project.is_empty() && project != "ALL" {
         conds.push(format!("project_id = ?{}", bind_vals.len() + 1));
         bind_vals.push(project);
@@ -1447,11 +1611,7 @@ async fn clear_runs(
         conds.push(format!("server_type = ?{}", bind_vals.len() + 1));
         bind_vals.push(server);
     }
-    let sql = if conds.is_empty() {
-        "DELETE FROM test_runs".to_string()
-    } else {
-        format!("DELETE FROM test_runs WHERE {}", conds.join(" AND "))
-    };
+    let sql = format!("DELETE FROM test_runs WHERE {}", conds.join(" AND "));
     let params_refs: Vec<&dyn rusqlite::ToSql> = bind_vals.iter().map(|s| s as &dyn rusqlite::ToSql).collect();
     let _ = conn.execute(&sql, params_refs.as_slice());
     (StatusCode::OK, Json(json!({ "ok": true, "success": true })))
@@ -1459,16 +1619,21 @@ async fn clear_runs(
 
 async fn get_statistics(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Query(q): Query<FilterQuery>,
 ) -> impl IntoResponse {
+    let user = match require_auth_user(&state, &headers) {
+        Ok(u) => u,
+        Err(e) => return e,
+    };
     let conn = match state.db.lock_conn() {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
     let project = q.project_id.or(q.project).unwrap_or_default();
     let server = q.server_type.unwrap_or_default().to_uppercase();
-    let mut conds = Vec::new();
-    let mut bind_vals: Vec<String> = Vec::new();
+    let mut conds = vec!["user_id = ?1".to_string()];
+    let mut bind_vals: Vec<String> = vec![user.id.clone()];
     if !project.is_empty() && project != "ALL" {
         conds.push(format!("project_id = ?{}", bind_vals.len() + 1));
         bind_vals.push(project);
@@ -1477,7 +1642,7 @@ async fn get_statistics(
         conds.push(format!("server_type = ?{}", bind_vals.len() + 1));
         bind_vals.push(server);
     }
-    let where_clause = if conds.is_empty() { String::new() } else { format!("WHERE {}", conds.join(" AND ")) };
+    let where_clause = format!("WHERE {}", conds.join(" AND "));
     let params_refs: Vec<&dyn rusqlite::ToSql> = bind_vals.iter().map(|s| s as &dyn rusqlite::ToSql).collect();
 
     let summary_sql = format!(
