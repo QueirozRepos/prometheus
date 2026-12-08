@@ -4,6 +4,8 @@ Todas as alterações notáveis deste projeto serão documentadas neste arquivo.
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-08
+
 ### Added
 - Criada skill `.agents/skills/prometheus-release/SKILL.md` para fluxo de versionamento, commits e releases.
 - Criada regra `AGENTS.md` para registro automático de alterações no `CHANGELOG.md`.
