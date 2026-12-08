@@ -4,6 +4,11 @@ Todas as alterações notáveis deste projeto serão documentadas neste arquivo.
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-08
+
+### Added
+- Workflow do GitHub Actions (`.github/workflows/release.yml`) para compilar e anexar automaticamente os instaladores Windows (`.exe` NSIS e `.msi`) às Releases no GitHub sempre que uma tag `v*` for publicada.
+
 ## [1.1.1] - 2026-12-08
 
 ### Added
