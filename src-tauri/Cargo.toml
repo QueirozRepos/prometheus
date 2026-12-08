@@ -1,6 +1,6 @@
 [package]
 name = "prometheus"
-version = "1.1.0"
+version = "1.1.1"
 description = "Prometheus — Plataforma desktop modular com servidor local e SQLite"
 authors = ["Anderson Queiroz"]
 edition = "2021"
