@@ -3,6 +3,7 @@ import { AddPluginModal } from "./components/AddPluginModal";
 import { AuthScreen } from "./components/AuthScreen";
 import { GithubPluginsModal } from "./components/GithubPluginsModal";
 import { Header } from "./components/Header";
+import { PluginTabBar } from "./components/PluginTabBar";
 import { PluginWorkspace } from "./components/PluginWorkspace";
 import { ServerStatusModal } from "./components/ServerStatusModal";
 import { SettingsModal } from "./components/SettingsModal";
@@ -49,7 +50,8 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [refreshingHealth, setRefreshingHealth] = useState(false);
 
-  const [activePluginId, setActivePluginId] = useState<string | null>(null);
+  const [openPluginIds, setOpenPluginIds] = useState<string[]>([]);
+  const [activeTabId, setActiveTabId] = useState<string | null>(null);
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [githubModalOpen, setGithubModalOpen] = useState(false);
   const [serverModalOpen, setServerModalOpen] = useState(false);
@@ -141,7 +143,8 @@ export default function App() {
     const onUnauthorized = () => {
       setUser(null);
       setPlugins([]);
-      setActivePluginId(null);
+      setOpenPluginIds([]);
+      setActiveTabId(null);
       setAuthChecking(false);
     };
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
@@ -153,7 +156,8 @@ export default function App() {
     clearAuthToken();
     setUser(null);
     setPlugins([]);
-    setActivePluginId(null);
+    setOpenPluginIds([]);
+    setActiveTabId(null);
     notify("Sessão encerrada com sucesso.", "info");
   }, [notify]);
 
@@ -191,12 +195,41 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [handleCheckUpdate]);
 
-  const handleOpenPlugin = useCallback(async (plugin: PluginRecord) => {
-    setActivePluginId(plugin.id);
-    try {
-      const updated = await localApi.recordPluginOpen(plugin.id);
-      setPlugins((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
-    } catch {}
+  const handleOpenPlugin = useCallback(
+    async (plugin: PluginRecord) => {
+      const alreadyOpen = openPluginIds.includes(plugin.id);
+      if (!alreadyOpen) {
+        setOpenPluginIds((prev) => (prev.includes(plugin.id) ? prev : [...prev, plugin.id]));
+      }
+      setActiveTabId(plugin.id);
+
+      if (!alreadyOpen) {
+        try {
+          const updated = await localApi.recordPluginOpen(plugin.id);
+          setPlugins((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+        } catch {}
+      }
+    },
+    [openPluginIds]
+  );
+
+  const handleCloseTab = useCallback((pluginId: string) => {
+    setOpenPluginIds((prev) => {
+      const idx = prev.indexOf(pluginId);
+      if (idx === -1) return prev;
+      const next = prev.filter((id) => id !== pluginId);
+      setActiveTabId((currentActive) => {
+        if (currentActive !== pluginId) return currentActive;
+        if (next.length === 0) return null;
+        return next[Math.max(0, idx - 1)] ?? null;
+      });
+      return next;
+    });
+  }, []);
+
+  const handleCloseAllTabs = useCallback(() => {
+    setOpenPluginIds([]);
+    setActiveTabId(null);
   }, []);
 
   const handleTogglePin = async (plugin: PluginRecord) => {
@@ -239,15 +272,18 @@ export default function App() {
     try {
       await localApi.deletePlugin(plugin.id);
       setPlugins((prev) => prev.filter((p) => p.id !== plugin.id));
-      if (activePluginId === plugin.id) setActivePluginId(null);
+      handleCloseTab(plugin.id);
       notify(`Plugin "${plugin.name}" removido.`, "info");
     } catch (err) {
       notify(err instanceof Error ? err.message : "Erro ao remover plugin.", "error");
     }
   };
 
-  const handleClosePlugin = useCallback(() => setActivePluginId(null), []);
-  const activePlugin = plugins.find((p) => p.id === activePluginId) ?? null;
+  const handleGoDashboard = useCallback(() => setActiveTabId(null), []);
+  const openPlugins = openPluginIds
+    .map((id) => plugins.find((p) => p.id === id))
+    .filter((p): p is PluginRecord => Boolean(p));
+  const activePlugin = openPlugins.find((p) => p.id === activeTabId) ?? null;
   const resolvedThemeMode: "light" | "dark" = isThemeDark(appearance.theme) ? "dark" : "light";
 
   if (authChecking) {
@@ -285,8 +321,16 @@ export default function App() {
         onOpenAddPlugin={() => setAddModalOpen(true)}
         onOpenSettings={() => setSettingsModalOpen(true)}
         onLogout={handleLogout}
-        onGoHome={handleClosePlugin}
+        onGoHome={handleGoDashboard}
         activePluginName={activePlugin?.name}
+      />
+
+      <PluginTabBar
+        openPlugins={openPlugins}
+        activeTabId={activeTabId}
+        onSelectTab={setActiveTabId}
+        onCloseTab={handleCloseTab}
+        onCloseAllTabs={handleCloseAllTabs}
       />
 
       {serverError && (
@@ -309,18 +353,10 @@ export default function App() {
       )}
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        {activePlugin ? (
-          <PluginWorkspace
-            plugin={activePlugin}
-            apiBaseUrl={apiBaseUrl}
-            theme={resolvedThemeMode}
-            appearance={appearance}
-            onBack={handleClosePlugin}
-            onNotify={notify}
-          />
-        ) : (
+        <div className={activeTabId === null ? "block" : "hidden"}>
           <Dashboard
             plugins={plugins}
+            openPluginIds={openPluginIds}
             health={health}
             loading={loading}
             onOpenPlugin={handleOpenPlugin}
@@ -330,7 +366,21 @@ export default function App() {
             onOpenAddPlugin={() => setAddModalOpen(true)}
             onOpenGithubPlugins={() => setGithubModalOpen(true)}
           />
-        )}
+        </div>
+
+        {openPlugins.map((plugin) => (
+          <div key={plugin.id} className={activeTabId === plugin.id ? "block" : "hidden"}>
+            <PluginWorkspace
+              plugin={plugin}
+              apiBaseUrl={apiBaseUrl}
+              theme={resolvedThemeMode}
+              appearance={appearance}
+              onBack={handleGoDashboard}
+              onCloseTab={() => handleCloseTab(plugin.id)}
+              onNotify={notify}
+            />
+          </div>
+        ))}
       </main>
 
       <footer className="bg-white dark:bg-night-card border-t border-slate-200 dark:border-night-line py-3.5 text-center text-xs text-slate-500 dark:text-slate-400">

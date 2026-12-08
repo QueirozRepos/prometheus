@@ -5,6 +5,7 @@ import type { PluginRecord, ServerHealth } from "../core/types";
 
 interface DashboardProps {
   plugins: PluginRecord[];
+  openPluginIds: string[];
   health: ServerHealth | null;
   loading: boolean;
   onOpenPlugin: (plugin: PluginRecord) => void;
@@ -17,6 +18,7 @@ interface DashboardProps {
 
 export function Dashboard({
   plugins,
+  openPluginIds,
   health,
   loading,
   onOpenPlugin,
@@ -217,6 +219,7 @@ export function Dashboard({
                     key={plugin.id}
                     plugin={plugin}
                     hasBuiltinCode={Boolean(getBuiltinPluginModule(plugin.id))}
+                    isOpen={openPluginIds.includes(plugin.id)}
                     onOpen={onOpenPlugin}
                     onTogglePin={onTogglePin}
                     onToggleEnabled={onToggleEnabled}
@@ -245,6 +248,7 @@ export function Dashboard({
                   key={plugin.id}
                   plugin={plugin}
                   hasBuiltinCode={Boolean(getBuiltinPluginModule(plugin.id))}
+                  isOpen={openPluginIds.includes(plugin.id)}
                   onOpen={onOpenPlugin}
                   onTogglePin={onTogglePin}
                   onToggleEnabled={onToggleEnabled}
