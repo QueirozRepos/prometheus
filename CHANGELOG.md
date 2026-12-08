@@ -4,6 +4,14 @@ Todas as alterações notáveis deste projeto serão documentadas neste arquivo.
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-08
+
+### Added
+- Botão **Atualizar** na seção de Versão & Atualizações (`src/components/SettingsModal.tsx`, `src/core/version.ts`, `src-tauri/src/lib.rs`) para baixar e executar automaticamente o instalador da nova release no Tauri (ou abrir a página da release quando não houver executável anexado).
+
+### Fixed
+- Corrigida a abertura de links externos (**Ver Release** e link do repositório GitHub) no aplicativo desktop Tauri através do comando `open_external_url` em `src-tauri/src/lib.rs`.
+
 ## [1.1.0] - 2026-12-08
 
 ### Added

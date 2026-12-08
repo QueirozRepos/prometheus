@@ -18,7 +18,12 @@ import {
 import { clearAuthToken, getAuthToken, UNAUTHORIZED_EVENT } from "./core/auth";
 import { getBuiltinManifests } from "./core/plugin-registry";
 import type { AuthUser, CreatePluginPayload, PluginRecord, ServerHealth } from "./core/types";
-import { APP_VERSION, checkForUpdates, type UpdateCheckResult } from "./core/version";
+import {
+  APP_VERSION,
+  checkForUpdates,
+  installUpdate,
+  type UpdateCheckResult,
+} from "./core/version";
 import { Dashboard } from "./pages/Dashboard";
 
 interface ToastMessage {
@@ -58,6 +63,7 @@ export default function App() {
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updatingApp, setUpdatingApp] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const notify = useCallback(
@@ -182,6 +188,31 @@ export default function App() {
     },
     [notify]
   );
+
+  const handleInstallUpdate = useCallback(async () => {
+    if (!updateInfo || updateInfo.status !== "update-available") return;
+    setUpdatingApp(true);
+    try {
+      const res = await installUpdate(updateInfo);
+      if (res.mode === "installer-started") {
+        notify("Instalador iniciado! O Prometheus será atualizado.", "success");
+      } else {
+        notify(
+          updateInfo.downloadUrl
+            ? "Download da atualização iniciado no navegador."
+            : "Nenhum instalador direto anexado a esta release. Página da release aberta no navegador.",
+          "info"
+        );
+      }
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : "Não foi possível iniciar a atualização.",
+        "error"
+      );
+    } finally {
+      setUpdatingApp(false);
+    }
+  }, [updateInfo, notify]);
 
   useEffect(() => {
     bootstrap();
@@ -417,7 +448,9 @@ export default function App() {
         onChangeAppearance={handleAppearanceChange}
         updateInfo={updateInfo}
         checkingUpdate={checkingUpdate}
+        updatingApp={updatingApp}
         onCheckUpdate={() => handleCheckUpdate(false)}
+        onInstallUpdate={handleInstallUpdate}
       />
 
       {/* Toasts com Web Awesome Callout */}

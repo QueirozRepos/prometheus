@@ -161,3 +161,36 @@ export async function checkForUpdates(): Promise<UpdateCheckResult> {
     };
   }
 }
+
+export function isTauriRuntime(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__)
+  );
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  if (!url) return;
+  if (isTauriRuntime()) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("open_external_url", { url });
+    return;
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
+export async function installUpdate(
+  updateInfo: UpdateCheckResult
+): Promise<{ mode: "installer-started" | "opened-release" }> {
+  if (isTauriRuntime() && updateInfo.downloadUrl) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("install_update", {
+      downloadUrl: updateInfo.downloadUrl,
+      version: updateInfo.latestVersion || "latest",
+    });
+    return { mode: "installer-started" };
+  }
+
+  await openExternalUrl(updateInfo.downloadUrl || updateInfo.releaseUrl);
+  return { mode: "opened-release" };
+}
