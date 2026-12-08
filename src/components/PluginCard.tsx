@@ -5,6 +5,7 @@ import { APP_VERSION } from "../core/version";
 interface PluginCardProps {
   plugin: PluginRecord;
   hasBuiltinCode: boolean;
+  isOpen?: boolean;
   onOpen: (plugin: PluginRecord) => void;
   onTogglePin: (plugin: PluginRecord) => void;
   onToggleEnabled: (plugin: PluginRecord) => void;
@@ -26,6 +27,7 @@ function formatRelativeTime(iso: string | null): string {
 export function PluginCard({
   plugin,
   hasBuiltinCode,
+  isOpen = false,
   onOpen,
   onTogglePin,
   onToggleEnabled,
@@ -129,6 +131,12 @@ export function PluginCard({
                 v{plugin.testedForVersion}
               </wa-tag>
             )}
+            {isOpen && (
+              <wa-tag size="s" variant="brand" appearance="outlined">
+                <wa-icon slot="start" name="window-restore" />
+                Aberto
+              </wa-tag>
+            )}
           </div>
 
           <h3 className="text-lg font-bold text-slate-800 dark:text-slate-100 group-hover:text-[var(--brand-text)] transition">
@@ -156,10 +164,20 @@ export function PluginCard({
           disabled={!plugin.enabled}
           onClick={() => onOpen(plugin)}
         >
-          {plugin.kind === "external" ? "Abrir Web" : "Acessar"}
+          {isOpen
+            ? "Ir para aba"
+            : plugin.kind === "external"
+            ? "Abrir Web"
+            : "Acessar"}
           <wa-icon
             slot="end"
-            name={plugin.kind === "external" ? "arrow-up-right-from-square" : "arrow-right"}
+            name={
+              isOpen
+                ? "arrow-up-right-from-square"
+                : plugin.kind === "external"
+                ? "arrow-up-right-from-square"
+                : "arrow-right"
+            }
           />
         </wa-button>
       </div>

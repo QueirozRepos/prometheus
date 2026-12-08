@@ -4,6 +4,11 @@ Todas as alterações notáveis deste projeto serão documentadas neste arquivo.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-08
+
+### Added
+- Suporte a abertura simultânea de múltiplos plugins em abas (`src/components/PluginTabBar.tsx`, `src/App.tsx`, `src/components/PluginWorkspace.tsx`, `src/components/PluginCard.tsx`, `src/pages/Dashboard.tsx`), preservando o estado de cada plugin aberto ao alternar entre abas ou retornar ao Dashboard.
+
 ## [1.0.2] - 2026-12-08
 
 ### Added

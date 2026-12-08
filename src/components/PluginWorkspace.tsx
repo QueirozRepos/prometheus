@@ -12,6 +12,7 @@ interface PluginWorkspaceProps {
   theme: "light" | "dark";
   appearance: AppearanceSettings;
   onBack: () => void;
+  onCloseTab: () => void;
   onNotify: (message: string, variant?: "info" | "success" | "error") => void;
 }
 
@@ -21,6 +22,7 @@ export function PluginWorkspace({
   theme,
   appearance,
   onBack,
+  onCloseTab,
   onNotify,
 }: PluginWorkspaceProps) {
   const Icon = getPluginIcon(plugin.icon);
@@ -36,9 +38,9 @@ export function PluginWorkspace({
         theme,
         appearance,
         notify: onNotify,
-        close: onBack,
+        close: onCloseTab,
       }),
-    [plugin, apiBaseUrl, theme, appearance, onNotify, onBack]
+    [plugin, apiBaseUrl, theme, appearance, onNotify, onCloseTab]
   );
 
   const scaffoldSnippet = `// src/plugins/${plugin.id}/index.tsx
@@ -113,18 +115,24 @@ export default plugin;`;
           </div>
         </div>
 
-        {plugin.kind === "external" && plugin.entryUrl && (
-          <wa-button
-            size="s"
-            variant="brand"
-            href={plugin.entryUrl}
-            target="_blank"
-            rel="noreferrer"
-          >
-            Abrir em aba externa
-            <wa-icon slot="end" name="arrow-up-right-from-square" />
+        <div className="flex items-center gap-2 shrink-0">
+          {plugin.kind === "external" && plugin.entryUrl && (
+            <wa-button
+              size="s"
+              variant="brand"
+              href={plugin.entryUrl}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Abrir em aba externa
+              <wa-icon slot="end" name="arrow-up-right-from-square" />
+            </wa-button>
+          )}
+          <wa-button size="s" appearance="outlined" variant="neutral" onClick={onCloseTab}>
+            <wa-icon slot="start" name="xmark" />
+            Fechar aba
           </wa-button>
-        )}
+        </div>
       </div>
 
       <wa-divider />
