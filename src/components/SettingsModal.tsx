@@ -11,6 +11,7 @@ import {
   APP_VERSION,
   GITHUB_REPO,
   GITHUB_REPO_URL,
+  openExternalUrl,
   type UpdateCheckResult,
 } from "../core/version";
 
@@ -21,7 +22,9 @@ interface SettingsModalProps {
   onChangeAppearance: (next: AppearanceSettings) => void;
   updateInfo: UpdateCheckResult | null;
   checkingUpdate: boolean;
+  updatingApp: boolean;
   onCheckUpdate: () => void;
+  onInstallUpdate: () => void;
 }
 
 const RADIUS_OPTIONS: Array<{ id: BorderRadiusMode; label: string; sampleRadius: string }> = [
@@ -56,7 +59,9 @@ export function SettingsModal({
   onChangeAppearance,
   updateInfo,
   checkingUpdate,
+  updatingApp,
   onCheckUpdate,
+  onInstallUpdate,
 }: SettingsModalProps) {
   const update = <K extends keyof AppearanceSettings>(key: K, value: AppearanceSettings[K]) => {
     onChangeAppearance({ ...appearance, [key]: value });
@@ -286,9 +291,11 @@ export function SettingsModal({
                 </div>
                 <a
                   href={GITHUB_REPO_URL}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-[11px] font-mono text-slate-500 dark:text-slate-400 hover:text-[var(--brand-text)] transition"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    openExternalUrl(GITHUB_REPO_URL);
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] font-mono text-slate-500 dark:text-slate-400 hover:text-[var(--brand-text)] transition cursor-pointer"
                 >
                   github.com/{GITHUB_REPO}
                   <wa-icon name="arrow-up-right-from-square" />
@@ -296,26 +303,22 @@ export function SettingsModal({
               </div>
 
               {updateInfo?.status === "update-available" && (
-                <div className="flex items-center gap-2">
-                  {updateInfo.downloadUrl && (
-                    <wa-button
-                      size="s"
-                      variant="brand"
-                      href={updateInfo.downloadUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      <wa-icon slot="start" name="download" />
-                      Baixar Instalador
-                    </wa-button>
-                  )}
+                <div className="flex items-center gap-2 flex-wrap">
+                  <wa-button
+                    size="s"
+                    variant="brand"
+                    loading={updatingApp}
+                    disabled={updatingApp}
+                    onClick={onInstallUpdate}
+                  >
+                    <wa-icon slot="start" name="download" />
+                    {updatingApp ? "Atualizando..." : "Atualizar"}
+                  </wa-button>
                   <wa-button
                     size="s"
                     variant="neutral"
                     appearance="outlined"
-                    href={updateInfo.releaseUrl}
-                    target="_blank"
-                    rel="noreferrer"
+                    onClick={() => openExternalUrl(updateInfo.releaseUrl)}
                   >
                     Ver Release
                     <wa-icon slot="end" name="arrow-up-right-from-square" />
