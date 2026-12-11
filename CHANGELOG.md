@@ -4,6 +4,11 @@ Todas as alterações notáveis deste projeto serão documentadas neste arquivo.
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-11
+
+### Added
+- Novo painel **Gerador de cURL** no plugin **Utilitários Dev** (`src/plugins/utilitarios-dev/components/CurlPanel.tsx`) para montar, importar e copiar comandos `cURL` com suporte a métodos HTTP, Query Params, Headers, autenticação (Bearer, Basic, API Key), body (`JSON`, `Raw`, `x-www-form-urlencoded`, `multipart/form-data`), flags cURL e exportação formatada para Bash, CMD e PowerShell.
+
 ## [1.2.0] - 2026-12-11
 
 ### Added
