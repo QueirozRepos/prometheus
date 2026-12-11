@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import type { PluginContext, PluginModule } from "../../core/types";
 import { CombinationsPanel } from "./components/CombinationsPanel";
+import { CurlPanel } from "./components/CurlPanel";
 import { EncodePanel, JsonPanel } from "./components/EncodeJsonPanels";
 import { HashPanel } from "./components/HashPanel";
 import { IdsPanel } from "./components/IdsPanel";
@@ -8,7 +9,7 @@ import { JwtPanel } from "./components/JwtPanel";
 import { TokensPanel } from "./components/TokensPanel";
 import { TextCounterPanel, TimestampAndDocsPanel } from "./components/UtilsTextPanels";
 
-type ToolId = "tokens" | "ids" | "hash" | "jwt" | "encode" | "json" | "utils" | "text" | "combinations";
+type ToolId = "tokens" | "ids" | "hash" | "jwt" | "encode" | "json" | "curl" | "utils" | "text" | "combinations";
 
 interface ToolNavItem {
   id: ToolId;
@@ -53,6 +54,12 @@ const TOOLS: ToolNavItem[] = [
     title: "JSON Formatador",
     subtitle: "Validar, formatar e ordenar",
     iconName: "file-code",
+  },
+  {
+    id: "curl",
+    title: "Gerador de cURL",
+    subtitle: "HTTP, headers, auth & shell",
+    iconName: "terminal",
   },
   {
     id: "utils",
@@ -157,6 +164,7 @@ function UtilitariosDevPlugin({ ctx }: { ctx: PluginContext }) {
         {activeTool === "jwt" && <JwtPanel onCopy={copyText} onNotify={notify} />}
         {activeTool === "encode" && <EncodePanel onCopy={copyText} onNotify={notify} />}
         {activeTool === "json" && <JsonPanel onCopy={copyText} onNotify={notify} />}
+        {activeTool === "curl" && <CurlPanel onCopy={copyText} onNotify={notify} />}
         {activeTool === "utils" && (
           <TimestampAndDocsPanel onCopy={copyText} onNotify={notify} />
         )}
@@ -172,7 +180,7 @@ const plugin: PluginModule = {
     id: "utilitarios-dev",
     name: "Utilitários Dev",
     description:
-      "9 ferramentas criptográficas e dev offline: Tokens CSPRNG, UUID v4/v7/ULID/NanoID, Hash & HMAC, JWT Studio, Codificadores, JSON, Timestamp, CPF/CNPJ, Texto e Contador de Combinações.",
+      "10 ferramentas criptográficas e dev offline: Tokens CSPRNG, UUID v4/v7/ULID/NanoID, Hash & HMAC, JWT Studio, Codificadores, JSON, Gerador de cURL, Timestamp, CPF/CNPJ, Texto e Contador de Combinações.",
     version: "1.0.0",
     testedForVersion: "1.0.0",
     category: "Desenvolvimento",
