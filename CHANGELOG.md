@@ -4,6 +4,16 @@ Todas as alterações notáveis deste projeto serão documentadas neste arquivo.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-11
+
+### Added
+- Novo painel **Contador de Combinações & Entropia** no plugin **Utilitários Dev** (`src/plugins/utilitarios-dev/components/CombinationsPanel.tsx`) para calcular o total exato de combinações ($N^L$ com `BigInt`), bits de entropia, anagramas distintos de uma palavra de referência e tempo médio de força bruta, com suporte a `a-z`, `A-Z`, `0-9`, símbolos e caracteres extras (padrão de 14 caracteres alfanuméricos).
+- Novo plugin **Estúdio de Diagramas** (`src/plugins/diagram-studio/`) baseado em ReactFlow (`@xyflow/react`), Dagre (`@dagrejs/dagre`) e `html-to-image` para criação de mapas mentais, modelagem de banco de dados (ERD com colunas PK/FK e geração de SQL DDL), arquiteturas de sistema (incluindo elementos Usuário/Ator, Camada MVC, Banco de Dados cilíndrico e setas bidirecionais) e notas, com barra de elementos separada por tipo de diagrama, persistência no SQLite local, importação de tabelas do SQLite, auto-layout e exportação PNG/JSON/SQL.
+
+### Fixed
+- Corrigida a atualização dos campos `<wa-select>` e `<wa-switch>` no inspetor de propriedades do **Estúdio de Diagramas** (`src/plugins/diagram-studio/components/InspectorDrawer.tsx`) utilizando `onChange` compatível com Web Awesome e React 19.
+- Adicionado cabeçalho `Cache-Control: no-store, no-cache, must-revalidate` para arquivos `.html` em `dev-server/server.mjs`, evitando que o navegador exiba versões antigas em cache ao abrir o servidor portátil via `Prometheus.exe`.
+
 ## [1.1.2] - 2026-12-08
 
 ### Added
