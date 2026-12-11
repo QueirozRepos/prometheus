@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import type { PluginContext, PluginModule } from "../../core/types";
+import { CombinationsPanel } from "./components/CombinationsPanel";
 import { EncodePanel, JsonPanel } from "./components/EncodeJsonPanels";
 import { HashPanel } from "./components/HashPanel";
 import { IdsPanel } from "./components/IdsPanel";
@@ -7,7 +8,7 @@ import { JwtPanel } from "./components/JwtPanel";
 import { TokensPanel } from "./components/TokensPanel";
 import { TextCounterPanel, TimestampAndDocsPanel } from "./components/UtilsTextPanels";
 
-type ToolId = "tokens" | "ids" | "hash" | "jwt" | "encode" | "json" | "utils" | "text";
+type ToolId = "tokens" | "ids" | "hash" | "jwt" | "encode" | "json" | "utils" | "text" | "combinations";
 
 interface ToolNavItem {
   id: ToolId;
@@ -64,6 +65,12 @@ const TOOLS: ToolNavItem[] = [
     title: "Texto & Contador",
     subtitle: "MAIÚSCULAS, minúsculas & chars",
     iconName: "font",
+  },
+  {
+    id: "combinations",
+    title: "Combinações",
+    subtitle: "Espaço de busca & entropia",
+    iconName: "calculator",
   },
 ];
 
@@ -154,6 +161,7 @@ function UtilitariosDevPlugin({ ctx }: { ctx: PluginContext }) {
           <TimestampAndDocsPanel onCopy={copyText} onNotify={notify} />
         )}
         {activeTool === "text" && <TextCounterPanel onCopy={copyText} onNotify={notify} />}
+        {activeTool === "combinations" && <CombinationsPanel onCopy={copyText} />}
       </section>
     </div>
   );
@@ -164,7 +172,7 @@ const plugin: PluginModule = {
     id: "utilitarios-dev",
     name: "Utilitários Dev",
     description:
-      "8 ferramentas criptográficas e dev offline: Tokens CSPRNG, UUID v4/v7/ULID/NanoID, Hash & HMAC, JWT Studio, Codificadores, JSON, Timestamp, CPF/CNPJ e Texto.",
+      "9 ferramentas criptográficas e dev offline: Tokens CSPRNG, UUID v4/v7/ULID/NanoID, Hash & HMAC, JWT Studio, Codificadores, JSON, Timestamp, CPF/CNPJ, Texto e Contador de Combinações.",
     version: "1.0.0",
     testedForVersion: "1.0.0",
     category: "Desenvolvimento",

@@ -46,7 +46,11 @@ function tryServeStatic(req, res, pathname) {
   if (!fs.existsSync(target)) return false;
 
   const ext = path.extname(target).toLowerCase();
-  res.writeHead(200, { "Content-Type": MIME_TYPES[ext] || "application/octet-stream" });
+  const headers = { "Content-Type": MIME_TYPES[ext] || "application/octet-stream" };
+  if (ext === ".html") {
+    headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
+  }
+  res.writeHead(200, headers);
   fs.createReadStream(target).pipe(res);
   return true;
 }
