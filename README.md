@@ -6,7 +6,7 @@ Plataforma desktop modular construída com **Tauri**, **servidor HTTP local embu
 
 - **Desktop Shell (Tauri):** `src-tauri/`
 - **Servidor HTTP Local Embutido (Axum/Rust):** sobe automaticamente em `http://127.0.0.1:47821` (com fallback para porta livre) ao iniciar o app e informa a URL exata ao frontend via comando IPC `get_server_info`.
-- **Banco de Dados SQLite Local (`rusqlite` bundled):** inicializado automaticamente em `data/prometheus.db` (desenvolvimento) ou `%APPDATA%\prometheus\prometheus.db` (produção), em modo `WAL`, com tabelas do hub (`plugins`, `plugin_kv`, `app_settings`), da **Central de Testes** (`test_projects`, `test_modules`, `test_module_endpoints`, `api_credentials`, `test_environments`, `test_runs`) e do **Gerenciador de Projetos** (`tasks`, `checklist_templates`, `checklist_template_items`, `task_checklist_items`).
+- **Banco de Dados SQLite Local (`rusqlite` bundled):** inicializado automaticamente em `data/prometheus.db` (desenvolvimento), `%APPDATA%\prometheus\prometheus.db` (produção Windows) ou `~/.local/share/app.prometheus/prometheus.db` (produção Linux), em modo `WAL`, com tabelas do hub (`plugins`, `plugin_kv`, `app_settings`), da **Central de Testes** (`test_projects`, `test_modules`, `test_module_endpoints`, `api_credentials`, `test_environments`, `test_runs`) e do **Gerenciador de Projetos** (`tasks`, `checklist_templates`, `checklist_template_items`, `task_checklist_items`).
 - **Aparência Customizável:** 4 temas globais (*Prometheus Fire*, *Clean Light*, *Midnight Ocean* e *Emerald Carbon*), formato de bordas, estilo de superfície, densidade e escala de fonte aplicados automaticamente no Hub e em todos os plugins.
 - **Verificador de Atualizações via GitHub:** exibe a versão instalada no cabeçalho e consulta automaticamente as releases/tags públicas do repositório `QueirozRepos/prometheus`.
 - **Frontend Modular (React + TypeScript + Vite + Tailwind CSS):** `src/`
@@ -14,6 +14,7 @@ Plataforma desktop modular construída com **Tauri**, **servidor HTTP local embu
 
 ## Como executar (1 clique / portátil)
 
+### Windows
 Basta dar **duplo clique** em `Prometheus.exe` em qualquer PC Windows:
 
 1. **Abrir Prometheus Agora (Servidor Local + SQLite):**
@@ -23,16 +24,24 @@ Basta dar **duplo clique** em `Prometheus.exe` em qualquer PC Windows:
    - Caso contrário, verifica e instala automaticamente o que faltar (**WebView2**, **Node.js LTS**, **Visual Studio C++ Build Tools** e **Rust/rustup**), compila o instalador nativo (`*-setup.exe` e `*.msi`), copia para `dist-installer/` e abre o instalador.
    - **Para distribuir a outras pessoas:** basta publicar o instalador de `dist-installer/` na aba **Releases** do GitHub — quem receber **não precisa instalar Rust, Node ou qualquer dependência extra**.
 
+### Linux / Ubuntu
+Execute `./Prometheus.sh` no terminal (ou clique para abrir com menu gráfico via Zenity):
+
+1. **Abrir Prometheus Agora (Servidor Local + SQLite):** `./Prometheus.sh --web`
+   - Compila `dist/` se necessário, sobe o servidor local (`127.0.0.1:47821`) com SQLite e abre no navegador.
+2. **Instalar Dependências e Gerar/Abrir Instalador Tauri (`.deb`):** `./Prometheus.sh --installer` (ou `npm run bootstrap:tauri:linux`)
+   - Verifica e instala automaticamente os pacotes nativos do Tauri via `apt` (`libwebkit2gtk-4.1-dev`, `build-essential`, `libxdo-dev`, `libssl-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`), **Node.js LTS** e **Rust/rustup**, compila o pacote `.deb` (e copia para `dist-installer/`).
+
 ## Como executar via terminal (desenvolvimento)
 
 ```bash
 npm install
 ```
 
-### Modo Desktop Tauri (requer Rust + Visual Studio C++ Build Tools no Windows)
-```bash
-npm run tauri dev
-```
+### Modo Desktop Tauri
+- **Windows:** requer Rust + Visual Studio C++ Build Tools (`npm run tauri dev`)
+- **Ubuntu/Debian:** requer Rust + dependências nativas do WebKitGTK (`npm run tauri dev`)
+  - Para gerar apenas o instalador Ubuntu `.deb`: `npm run build:deb` (ou `npm run build:linux` para `.deb` + `.AppImage`)
 
 ### Modo Navegador com Servidor Local + SQLite (Node 22+)
 ```bash

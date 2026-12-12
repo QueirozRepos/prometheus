@@ -63,11 +63,19 @@ pub fn build_router(state: Arc<ServerState>) -> Router {
         .route("/api/settings", get(get_settings))
         .route("/api/settings/:key", put(put_setting))
         .route("/api/db/tables", get(list_tables))
-        .route("/api/db/tables/:name", get(query_table));
+        .route("/api/db/tables/:name", get(query_table))
+        .route("/api/db/sync/config", get(get_sync_config).put(put_sync_config))
+        .route("/api/db/sync/test", post(test_sync_connection))
+        .route("/api/db/sync/now", post(trigger_sync_now))
+        .route("/api/db/sync/status", get(get_sync_status));
 
     let with_auth = attach_auth_routes(base);
     let with_tests = crate::tests_api::attach_tests_routes(with_auth);
     crate::manager_api::attach_manager_routes(with_tests)
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            auto_push_turso_middleware,
+        ))
         .layer(CorsLayer::permissive())
         .with_state(state)
 }
@@ -310,5 +318,180 @@ async fn query_table(
         Ok(Ok(None)) => err_response(StatusCode::NOT_FOUND, "Tabela não encontrada"),
         Ok(Err(msg)) => err_response(StatusCode::FORBIDDEN, msg),
         Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TursoConfigPayload {
+    enabled: bool,
+    url: String,
+    auth_token: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TursoTestPayload {
+    url: String,
+    auth_token: Option<String>,
+}
+
+async fn auto_push_turso_middleware(
+    State(state): State<Arc<ServerState>>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let method = req.method().clone();
+    let path = req.uri().path().to_string();
+    let response = next.run(req).await;
+
+    if matches!(
+        method,
+        axum::http::Method::POST
+            | axum::http::Method::PUT
+            | axum::http::Method::PATCH
+            | axum::http::Method::DELETE
+    ) && !path.starts_with("/api/db/sync/")
+        && response.status().is_success()
+    {
+        let db = state.db.clone();
+        tokio::spawn(async move {
+            if let Ok(cfg) = crate::turso_sync::load_config(&db) {
+                if cfg.enabled && !cfg.url.trim().is_empty() {
+                    let _ = crate::turso_sync::push_outbox(&db).await;
+                }
+            }
+        });
+    }
+
+    response
+}
+
+async fn get_sync_config(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if let Err(err) = require_auth_user(&state, &headers) {
+        return err;
+    }
+    match crate::turso_sync::get_public_config(&state.db) {
+        Ok(config) => (StatusCode::OK, Json(json!({ "ok": true, "config": config }))),
+        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+async fn get_sync_status(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if let Err(err) = require_auth_user(&state, &headers) {
+        return err;
+    }
+    match crate::turso_sync::get_public_config(&state.db) {
+        Ok(config) => (StatusCode::OK, Json(json!({ "ok": true, "status": config }))),
+        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+async fn test_sync_connection(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+    Json(payload): Json<TursoTestPayload>,
+) -> impl IntoResponse {
+    if let Err(err) = require_auth_user(&state, &headers) {
+        return err;
+    }
+    let stored = crate::turso_sync::load_config(&state.db).ok();
+    let token = payload
+        .auth_token
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| stored.map(|s| s.auth_token))
+        .unwrap_or_default();
+
+    match crate::turso_sync::test_connection(&payload.url, &token).await {
+        Ok(latency_ms) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "latencyMs": latency_ms })),
+        ),
+        Err(e) => err_response(StatusCode::BAD_GATEWAY, e),
+    }
+}
+
+async fn put_sync_config(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+    Json(payload): Json<TursoConfigPayload>,
+) -> impl IntoResponse {
+    if let Err(err) = require_auth_user(&state, &headers) {
+        return err;
+    }
+
+    if payload.enabled {
+        if let Err(e) = crate::turso_sync::normalize_turso_http_url(&payload.url) {
+            return err_response(StatusCode::BAD_REQUEST, e);
+        }
+    }
+
+    if let Err(e) = crate::turso_sync::save_config(
+        &state.db,
+        payload.enabled,
+        &payload.url,
+        payload.auth_token.as_deref(),
+    ) {
+        return err_response(StatusCode::INTERNAL_SERVER_ERROR, e);
+    }
+
+    let sync_result = if payload.enabled {
+        match crate::turso_sync::sync_now(&state.db).await {
+            Ok(res) => Some(json!(res)),
+            Err(e) => {
+                // Config is saved; return error details so user knows offline/auth issue
+                let cfg = crate::turso_sync::get_public_config(&state.db).ok();
+                return (
+                    StatusCode::BAD_GATEWAY,
+                    Json(json!({
+                        "ok": false,
+                        "error": e,
+                        "config": cfg
+                    })),
+                );
+            }
+        }
+    } else {
+        None
+    };
+
+    match crate::turso_sync::get_public_config(&state.db) {
+        Ok(config) => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "config": config,
+                "syncResult": sync_result
+            })),
+        ),
+        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+async fn trigger_sync_now(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if let Err(err) = require_auth_user(&state, &headers) {
+        return err;
+    }
+    match crate::turso_sync::sync_now(&state.db).await {
+        Ok(res) => {
+            let config = crate::turso_sync::get_public_config(&state.db).ok();
+            (
+                StatusCode::OK,
+                Json(json!({ "ok": true, "syncResult": res, "config": config })),
+            )
+        }
+        Err(e) => err_response(StatusCode::BAD_GATEWAY, e),
     }
 }

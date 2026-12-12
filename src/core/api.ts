@@ -86,6 +86,26 @@ async function request<T>(path: string, init?: RequestInit, skipAuthRedirect = f
   return data as T;
 }
 
+export interface TursoSyncConfig {
+  enabled: boolean;
+  url: string;
+  hasToken: boolean;
+  tokenPreview: string;
+  pendingCount: number;
+  lastSyncAt: string | null;
+  lastError: string | null;
+  online: boolean;
+}
+
+export interface TursoSyncResult {
+  pushed: number;
+  pulled: number;
+  seeded: number;
+  pendingCount: number;
+  lastSyncAt: string;
+  online: boolean;
+}
+
 export const localApi = {
   resolveBaseUrl: resolveApiBaseUrl,
 
@@ -223,5 +243,41 @@ export const localApi = {
       `/api/db/tables/${encodeURIComponent(name)}?limit=${limit}`
     );
     return res.data;
+  },
+
+  async getTursoConfig(): Promise<TursoSyncConfig> {
+    const res = await request<{ config: TursoSyncConfig }>("/api/db/sync/config");
+    return res.config;
+  },
+
+  async testTursoConnection(url: string, authToken?: string): Promise<number> {
+    const res = await request<{ latencyMs: number }>("/api/db/sync/test", {
+      method: "POST",
+      body: JSON.stringify({ url, authToken }),
+    });
+    return res.latencyMs;
+  },
+
+  async saveTursoConfig(payload: {
+    enabled: boolean;
+    url: string;
+    authToken?: string;
+  }): Promise<{ config: TursoSyncConfig; syncResult?: TursoSyncResult | null }> {
+    const res = await request<{ config: TursoSyncConfig; syncResult?: TursoSyncResult | null }>(
+      "/api/db/sync/config",
+      {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      }
+    );
+    return { config: res.config, syncResult: res.syncResult };
+  },
+
+  async syncTursoNow(): Promise<{ config?: TursoSyncConfig; syncResult: TursoSyncResult }> {
+    const res = await request<{ config?: TursoSyncConfig; syncResult: TursoSyncResult }>(
+      "/api/db/sync/now",
+      { method: "POST" }
+    );
+    return { config: res.config, syncResult: res.syncResult };
   },
 };

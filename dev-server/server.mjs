@@ -13,6 +13,17 @@ import { DatabaseSync } from "node:sqlite";
 import { initTestsSchema, handleTestsRoutes } from "./tests-routes.mjs";
 import { initManagerSchema, handleManagerRoutes } from "./manager-routes.mjs";
 import { initAuthAndMigrateSchema, handleAuthRoutes, getUserFromRequest } from "./auth.mjs";
+import {
+  initSyncInfra,
+  loadConfig as loadTursoConfig,
+  getPublicConfig as getTursoPublicConfig,
+  saveConfig as saveTursoConfig,
+  testConnection as testTursoConnection,
+  syncNow as syncTursoNow,
+  pushOutbox as pushTursoOutbox,
+  startBackgroundSync as startTursoBackgroundSync,
+  normalizeTursoHttpUrl,
+} from "./turso-sync.mjs";
 
 const execAsync = promisify(exec);
 
@@ -112,6 +123,8 @@ db.exec(`
 initTestsSchema(db);
 initManagerSchema(db);
 initAuthAndMigrateSchema(db);
+initSyncInfra(db);
+startTursoBackgroundSync(db);
 
 function mapPlugin(row) {
   if (!row) return null;
@@ -325,6 +338,20 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname.startsWith("/api/")) {
+      if (
+        ["POST", "PUT", "PATCH", "DELETE"].includes(req.method) &&
+        !pathname.startsWith("/api/db/sync/")
+      ) {
+        res.on("finish", () => {
+          if (res.statusCode >= 200 && res.statusCode < 300) {
+            const cfg = loadTursoConfig(db);
+            if (cfg.enabled && cfg.url.trim()) {
+              pushTursoOutbox(db).catch(() => {});
+            }
+          }
+        });
+      }
+
       const authUser = getUserFromRequest(db, req);
       if (!authUser) {
         return sendJson(res, 401, { ok: false, error: "Autenticação necessária" });
@@ -645,6 +672,77 @@ const server = http.createServer(async (req, res) => {
 
       if (req.method === "GET" && pathname === "/api/db/tables") {
         return sendJson(res, 200, { ok: true, tables: listTables(userId) });
+      }
+
+      if (req.method === "GET" && pathname === "/api/db/sync/config") {
+        return sendJson(res, 200, { ok: true, config: getTursoPublicConfig(db) });
+      }
+
+      if (req.method === "GET" && pathname === "/api/db/sync/status") {
+        return sendJson(res, 200, { ok: true, status: getTursoPublicConfig(db) });
+      }
+
+      if (req.method === "POST" && pathname === "/api/db/sync/test") {
+        const body = await readBody(req);
+        const stored = loadTursoConfig(db);
+        const token =
+          typeof body.authToken === "string" && body.authToken.trim()
+            ? body.authToken.trim()
+            : stored.authToken;
+        try {
+          const latencyMs = await testTursoConnection(body.url, token);
+          return sendJson(res, 200, { ok: true, latencyMs });
+        } catch (err) {
+          return sendJson(res, 502, { ok: false, error: err.message || String(err) });
+        }
+      }
+
+      if (req.method === "PUT" && pathname === "/api/db/sync/config") {
+        const body = await readBody(req);
+        const enabled = Boolean(body.enabled);
+        const urlStr = String(body.url || "");
+        if (enabled) {
+          try {
+            normalizeTursoHttpUrl(urlStr);
+          } catch (err) {
+            return sendJson(res, 400, { ok: false, error: err.message });
+          }
+        }
+        saveTursoConfig(db, {
+          enabled,
+          url: urlStr,
+          authToken: typeof body.authToken === "string" ? body.authToken : undefined,
+        });
+        let syncResult = null;
+        if (enabled) {
+          try {
+            syncResult = await syncTursoNow(db);
+          } catch (err) {
+            return sendJson(res, 502, {
+              ok: false,
+              error: err.message || String(err),
+              config: getTursoPublicConfig(db),
+            });
+          }
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          config: getTursoPublicConfig(db),
+          syncResult,
+        });
+      }
+
+      if (req.method === "POST" && pathname === "/api/db/sync/now") {
+        try {
+          const syncResult = await syncTursoNow(db);
+          return sendJson(res, 200, {
+            ok: true,
+            syncResult,
+            config: getTursoPublicConfig(db),
+          });
+        } catch (err) {
+          return sendJson(res, 502, { ok: false, error: err.message || String(err) });
+        }
       }
 
       const tableMatch = pathname.match(/^\/api\/db\/tables\/([^/]+)$/);

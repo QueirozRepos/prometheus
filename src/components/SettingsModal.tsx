@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+import { localApi, type TursoSyncConfig } from "../core/api";
 import {
   DEFAULT_APPEARANCE,
   THEME_PRESETS,
@@ -65,6 +67,133 @@ export function SettingsModal({
 }: SettingsModalProps) {
   const update = <K extends keyof AppearanceSettings>(key: K, value: AppearanceSettings[K]) => {
     onChangeAppearance({ ...appearance, [key]: value });
+  };
+
+  const [tursoConfig, setTursoConfig] = useState<TursoSyncConfig | null>(null);
+  const [tursoEnabled, setTursoEnabled] = useState(false);
+  const [tursoUrl, setTursoUrl] = useState("");
+  const [tursoToken, setTursoToken] = useState("");
+  const [tursoBusy, setTursoBusy] = useState<"test" | "save" | "sync" | "disable" | null>(null);
+  const [tursoFeedback, setTursoFeedback] = useState<{
+    variant: "success" | "warning" | "danger";
+    text: string;
+  } | null>(null);
+
+  const loadTurso = async () => {
+    try {
+      const cfg = await localApi.getTursoConfig();
+      setTursoConfig(cfg);
+      setTursoEnabled(cfg.enabled);
+      setTursoUrl(cfg.url || "");
+    } catch {
+      // ignora caso servidor local ainda não esteja autenticado
+    }
+  };
+
+  useEffect(() => {
+    if (open) {
+      setTursoFeedback(null);
+      void loadTurso();
+    }
+  }, [open]);
+
+  const handleTestTurso = async () => {
+    setTursoBusy("test");
+    setTursoFeedback(null);
+    try {
+      const ms = await localApi.testTursoConnection(tursoUrl, tursoToken || undefined);
+      setTursoFeedback({
+        variant: "success",
+        text: `Conexão com o Turso bem-sucedida (${ms} ms).`,
+      });
+    } catch (err) {
+      setTursoFeedback({
+        variant: "danger",
+        text: err instanceof Error ? err.message : "Falha ao conectar no Turso.",
+      });
+    } finally {
+      setTursoBusy(null);
+    }
+  };
+
+  const handleSaveTurso = async () => {
+    setTursoBusy("save");
+    setTursoFeedback(null);
+    try {
+      const res = await localApi.saveTursoConfig({
+        enabled: true,
+        url: tursoUrl,
+        authToken: tursoToken || undefined,
+      });
+      setTursoConfig(res.config);
+      setTursoEnabled(true);
+      setTursoToken("");
+      const s = res.syncResult;
+      const summary = s
+        ? s.seeded > 0
+          ? `Tabelas configuradas e ${s.seeded} registro(s) inicial(is) enviados ao Turso.`
+          : `Sincronizado (${s.pushed} enviado(s), ${s.pulled} recebido(s)).`
+        : "Configuração salva.";
+      setTursoFeedback({ variant: "success", text: summary });
+    } catch (err) {
+      await loadTurso();
+      setTursoFeedback({
+        variant: "warning",
+        text: `Configuração salva, mas a sincronização falhou (modo offline ativo): ${
+          err instanceof Error ? err.message : "erro de rede"
+        }`,
+      });
+    } finally {
+      setTursoBusy(null);
+    }
+  };
+
+  const handleDisableTurso = async () => {
+    setTursoBusy("disable");
+    setTursoFeedback(null);
+    try {
+      const res = await localApi.saveTursoConfig({
+        enabled: false,
+        url: tursoUrl,
+      });
+      setTursoConfig(res.config);
+      setTursoEnabled(false);
+      setTursoFeedback({
+        variant: "success",
+        text: "Modo SQLite Local ativado. Seus dados continuam salvos localmente.",
+      });
+    } catch (err) {
+      setTursoFeedback({
+        variant: "danger",
+        text: err instanceof Error ? err.message : "Falha ao alterar modo do banco.",
+      });
+    } finally {
+      setTursoBusy(null);
+    }
+  };
+
+  const handleSyncNow = async () => {
+    setTursoBusy("sync");
+    setTursoFeedback(null);
+    try {
+      const res = await localApi.syncTursoNow();
+      if (res.config) setTursoConfig(res.config);
+      const s = res.syncResult;
+      setTursoFeedback({
+        variant: "success",
+        text: `Sincronização concluída: ${s.pushed} enviado(s), ${s.pulled} recebido(s)${
+          s.seeded > 0 ? `, ${s.seeded} inicial(is)` : ""
+        }.`,
+      });
+    } catch (err) {
+      await loadTurso();
+      setTursoFeedback({
+        variant: "warning",
+        text: `Sem conexão com o Turso no momento. Alterações continuam salvas no SQLite local.`,
+      });
+    } finally {
+      setTursoBusy(null);
+    }
   };
 
   return (
@@ -244,6 +373,184 @@ export function SettingsModal({
                 </wa-button>
               ))}
             </div>
+          </div>
+        </div>
+
+        <wa-divider />
+
+        {/* Banco de Dados & Sincronização (SQLite Local / Turso) */}
+        <div className="space-y-3">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+              <wa-icon name="database" className="text-[var(--brand-text)]" />
+              Banco de Dados (SQLite / Turso)
+            </div>
+            {tursoConfig?.enabled ? (
+              tursoConfig.online && tursoConfig.pendingCount === 0 ? (
+                <wa-tag size="s" variant="success">
+                  <wa-icon slot="start" name="cloud-arrow-up" />
+                  Turso Online • Sincronizado
+                </wa-tag>
+              ) : (
+                <wa-tag size="s" variant="warning">
+                  <wa-icon slot="start" name="cloud-slash" />
+                  {tursoConfig.pendingCount > 0
+                    ? `Offline • ${tursoConfig.pendingCount} pendente(s)`
+                    : "Turso Offline (Local Ativo)"}
+                </wa-tag>
+              )
+            ) : (
+              <wa-tag size="s" variant="neutral">
+                <wa-icon slot="start" name="hard-drive" />
+                SQLite Local
+              </wa-tag>
+            )}
+          </div>
+
+          <div className="rounded-xl p-4 bg-slate-50 dark:bg-night-bg border border-slate-200 dark:border-night-line space-y-3">
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+              Sem configuração, o Prometheus usa apenas o <strong>SQLite local</strong>. Ao informar a
+              URL e o Token do <strong>Turso</strong>, as tabelas e colunas são criadas automaticamente e
+              suas alterações funcionam offline com sincronização automática ao voltar online.
+            </p>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (tursoConfig?.enabled) {
+                    void handleDisableTurso();
+                  } else {
+                    setTursoEnabled(false);
+                  }
+                }}
+                disabled={tursoBusy !== null}
+                className={`p-2.5 rounded-lg border text-left transition cursor-pointer ${
+                  !tursoEnabled
+                    ? "border-[var(--brand-primary)] bg-white dark:bg-night-card ring-1 ring-[var(--brand-border)]"
+                    : "border-slate-200 dark:border-night-line hover:border-slate-400"
+                }`}
+              >
+                <div className="font-semibold text-slate-800 dark:text-slate-100">SQLite Local</div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Apenas neste dispositivo
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setTursoEnabled(true)}
+                disabled={tursoBusy !== null}
+                className={`p-2.5 rounded-lg border text-left transition cursor-pointer ${
+                  tursoEnabled
+                    ? "border-[var(--brand-primary)] bg-white dark:bg-night-card ring-1 ring-[var(--brand-border)]"
+                    : "border-slate-200 dark:border-night-line hover:border-slate-400"
+                }`}
+              >
+                <div className="font-semibold text-slate-800 dark:text-slate-100">
+                  Turso + Sync Local
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Nuvem com cache offline
+                </div>
+              </button>
+            </div>
+
+            {tursoEnabled && (
+              <div className="space-y-2.5 pt-1">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    URL do Banco Turso
+                  </label>
+                  <input
+                    type="text"
+                    value={tursoUrl}
+                    onChange={(e) => setTursoUrl(e.target.value)}
+                    placeholder="libsql://meu-banco-usuario.turso.io"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-night-line bg-white dark:bg-night-card text-xs font-mono text-slate-800 dark:text-slate-100 focus:outline-none focus:border-[var(--brand-primary)]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    Token de Acesso (Auth Token)
+                  </label>
+                  <input
+                    type="password"
+                    value={tursoToken}
+                    onChange={(e) => setTursoToken(e.target.value)}
+                    placeholder={
+                      tursoConfig?.hasToken
+                        ? `Token salvo (${tursoConfig.tokenPreview}) — deixe vazio para manter`
+                        : "Cole seu token JWT do Turso"
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-night-line bg-white dark:bg-night-card text-xs font-mono text-slate-800 dark:text-slate-100 focus:outline-none focus:border-[var(--brand-primary)]"
+                  />
+                </div>
+
+                <div className="flex items-center gap-2 flex-wrap pt-1">
+                  <wa-button
+                    size="s"
+                    variant="neutral"
+                    appearance="outlined"
+                    loading={tursoBusy === "test"}
+                    disabled={tursoBusy !== null || !tursoUrl.trim()}
+                    onClick={handleTestTurso}
+                  >
+                    <wa-icon slot="start" name="plug" />
+                    Testar Conexão
+                  </wa-button>
+
+                  <wa-button
+                    size="s"
+                    variant="brand"
+                    loading={tursoBusy === "save"}
+                    disabled={tursoBusy !== null || !tursoUrl.trim()}
+                    onClick={handleSaveTurso}
+                  >
+                    <wa-icon slot="start" name="floppy-disk" />
+                    Salvar e Conectar
+                  </wa-button>
+
+                  {tursoConfig?.enabled && (
+                    <wa-button
+                      size="s"
+                      variant="neutral"
+                      appearance="outlined"
+                      loading={tursoBusy === "sync"}
+                      disabled={tursoBusy !== null}
+                      onClick={handleSyncNow}
+                    >
+                      <wa-icon slot="start" name="arrows-rotate" />
+                      Sincronizar Agora
+                    </wa-button>
+                  )}
+                </div>
+
+                {tursoConfig?.lastSyncAt && (
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Última sincronização:{" "}
+                    {new Date(tursoConfig.lastSyncAt).toLocaleString("pt-BR")}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {tursoFeedback && (
+              <wa-callout variant={tursoFeedback.variant} size="s">
+                <wa-icon
+                  slot="icon"
+                  name={
+                    tursoFeedback.variant === "success"
+                      ? "circle-check"
+                      : tursoFeedback.variant === "warning"
+                      ? "triangle-exclamation"
+                      : "circle-xmark"
+                  }
+                />
+                <span className="text-[11px]">{tursoFeedback.text}</span>
+              </wa-callout>
+            )}
           </div>
         </div>
 

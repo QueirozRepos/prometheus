@@ -94,7 +94,13 @@ export async function checkForUpdates(): Promise<UpdateCheckResult> {
         )
           ? rel.assets
           : [];
-        const installerAsset = assets.find((a) => /\.(exe|msi)$/i.test(a.name || ""));
+        const isLinux =
+          typeof navigator !== "undefined" &&
+          /linux/i.test(`${navigator.userAgent} ${navigator.platform}`);
+        const installerAsset = isLinux
+          ? assets.find((a) => /\.deb$/i.test(a.name || "")) ||
+            assets.find((a) => /\.appimage$/i.test(a.name || ""))
+          : assets.find((a) => /\.(exe|msi)$/i.test(a.name || ""));
         return buildResult(tag, "release", {
           releaseName: rel.name || tag,
           releaseNotes: rel.body || null,

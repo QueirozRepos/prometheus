@@ -160,6 +160,7 @@ impl Database {
         crate::tests_api::init_tests_schema(&conn)?;
         crate::manager_api::init_manager_schema(&conn)?;
         crate::auth::init_auth_and_migrate_schema(&conn)?;
+        crate::turso_sync::init_sync_infra(&conn)?;
 
         Ok(Self {
             conn: Mutex::new(conn),

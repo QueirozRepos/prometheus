@@ -4,6 +4,20 @@ Todas as alterações notáveis deste projeto serão documentadas neste arquivo.
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-12
+
+### Added
+- Suporte completo de empacotamento e execução para Linux/Ubuntu:
+  - Script inicializador portátil `Prometheus.sh` (equivalente ao `Prometheus.exe` no Windows) com modos `--web` (servidor local + SQLite) e `--installer`.
+  - Script de bootstrap e build `installer/bootstrap-tauri.sh` (equivalente ao `installer/bootstrap-tauri.ps1`) para verificar/instalar dependências APT do Tauri, Node.js, Rust/rustup, compilar o pacote `.deb` e organizar os artefatos em `dist-installer/`.
+  - Novos scripts `bootstrap:tauri:linux`, `build:deb` e `build:linux` no `package.json`, além de tornar `sync:webawesome` multiplataforma via Node.js.
+  - Configuração `bundle.linux` (`deb` e `appimage`) em `src-tauri/tauri.conf.json`.
+  - Suporte a atualização automática via `.deb` e `.AppImage` em `src/core/version.ts` e `src-tauri/src/lib.rs` (`install_update`).
+  - Workflow `.github/workflows/release.yml` atualizado com matriz `windows-latest` (`nsis,msi`) e `ubuntu-22.04` (`deb,appimage`) para publicar pacotes de Windows e Linux nas Releases do GitHub.
+  - Documentação de uso, dependências e build no Linux/Ubuntu adicionada ao `README.md`.
+- Sincronização com Turso (libSQL) para o banco SQLite (`src-tauri/src/turso_sync.rs`, `dev-server/turso-sync.mjs`, `src-tauri/src/server.rs`, `dev-server/server.mjs`, `src/core/api.ts`, `src/components/SettingsModal.tsx`):
+  - Configuração de URL/token do Turso na interface de Configurações, teste de conexão, fila de alterações offline e sincronização bidirecional entre SQLite local e Turso.
+
 ## [1.3.0] - 2026-12-11
 
 ### Added

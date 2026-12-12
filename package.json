@@ -1,7 +1,7 @@
 {
   "name": "prometheus",
   "private": true,
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Prometheus — Plataforma modular desktop (Tauri + Servidor Local + SQLite)",
   "repository": {
     "type": "git",
@@ -15,10 +15,13 @@
     "build": "tsc -b && vite build",
     "build:launcher": "powershell -NoProfile -ExecutionPolicy Bypass -File installer/build-launcher.ps1",
     "bootstrap:tauri": "powershell -NoProfile -ExecutionPolicy Bypass -File installer/bootstrap-tauri.ps1",
+    "bootstrap:tauri:linux": "bash installer/bootstrap-tauri.sh",
+    "build:deb": "tauri build --bundles deb",
+    "build:linux": "tauri build --bundles deb,appimage",
     "release": "node scripts/bump-version.mjs",
     "preview": "vite preview",
     "tauri": "tauri",
-    "sync:webawesome": "powershell -NoProfile -Command \"New-Item -ItemType Directory -Force -Path 'public/webawesome/assets','public/webawesome/icons' | Out-Null; Copy-Item -Path 'node_modules/@awesome.me/webawesome/dist/assets/*' -Destination 'public/webawesome/assets' -Recurse -Force; Copy-Item -Path 'node_modules/@fortawesome/fontawesome-free/svgs/*' -Destination 'public/webawesome/icons' -Recurse -Force\""
+    "sync:webawesome": "node -e \"const fs=require('fs');fs.mkdirSync('public/webawesome/assets',{recursive:true});fs.mkdirSync('public/webawesome/icons',{recursive:true});fs.cpSync('node_modules/@awesome.me/webawesome/dist/assets','public/webawesome/assets',{recursive:true,force:true});fs.cpSync('node_modules/@fortawesome/fontawesome-free/svgs','public/webawesome/icons',{recursive:true,force:true});\""
   },
   "dependencies": {
     "@awesome.me/webawesome": "^3.15.0",

@@ -371,7 +371,8 @@ export default function App() {
             <div className="flex flex-wrap items-center justify-between gap-3 w-full">
               <span className="text-xs">
                 Servidor local indisponível ({apiBaseUrl}). Abra via{" "}
-                <code className="font-mono font-semibold">Prometheus.exe</code> ou{" "}
+                <code className="font-mono font-semibold">Prometheus.exe</code> /{" "}
+                <code className="font-mono font-semibold">Prometheus.sh</code> ou{" "}
                 <code className="font-mono font-semibold">npm run dev:web</code> e mantenha o
                 servidor ativo.
               </span>

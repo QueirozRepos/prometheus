@@ -3,6 +3,7 @@ mod db;
 mod manager_api;
 mod server;
 mod tests_api;
+mod turso_sync;
 
 use chrono::Utc;
 use db::Database;
@@ -114,6 +115,10 @@ async fn install_update(
     let lower_url = valid_url.to_lowercase();
     let ext = if lower_url.ends_with(".msi") {
         ".msi"
+    } else if lower_url.ends_with(".deb") {
+        ".deb"
+    } else if lower_url.ends_with(".appimage") {
+        ".AppImage"
     } else {
         ".exe"
     };
@@ -137,10 +142,33 @@ async fn install_update(
         }
     }
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    {
+        if ext == ".AppImage" {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&installer_path)
+                .map_err(|e| format!("Falha ao ler permissões do AppImage: {e}"))?
+                .permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&installer_path, perms)
+                .map_err(|e| format!("Falha ao tornar AppImage executável: {e}"))?;
+            std::process::Command::new(&installer_path)
+                .spawn()
+                .map_err(|e| format!("Falha ao iniciar AppImage: {e}"))?;
+        } else if ext == ".deb" {
+            std::process::Command::new("xdg-open")
+                .arg(&installer_path)
+                .spawn()
+                .map_err(|e| format!("Falha ao abrir pacote .deb: {e}"))?;
+        } else {
+            return Err("Formato de instalador não suportado automaticamente no Linux.".to_string());
+        }
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         let _ = installer_path;
-        return Err("Instalação automática disponível apenas no Windows.".to_string());
+        return Err("Instalação automática disponível apenas no Windows e Linux.".to_string());
     }
 
     app.exit(0);
@@ -199,6 +227,7 @@ pub fn run() {
 
             app.manage(info);
 
+            let sync_db = db.clone();
             let state = Arc::new(ServerState {
                 db,
                 port,
@@ -209,6 +238,7 @@ pub fn run() {
             let router = build_router(state);
 
             tauri::async_runtime::spawn(async move {
+                turso_sync::spawn_background_sync(sync_db);
                 let listener = tokio::net::TcpListener::from_std(std_listener)
                     .expect("Falha ao converter TcpListener para Tokio");
                 println!("[Prometheus] Servidor local ativo em http://127.0.0.1:{port}");
