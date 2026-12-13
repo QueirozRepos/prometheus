@@ -4,6 +4,14 @@ Todas as alterações notáveis deste projeto serão documentadas neste arquivo.
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-12
+
+### Added
+- Suporte e builder para Android (`.apk` ARM64):
+  - Script local `installer/bootstrap-android.sh` e novos scripts `bootstrap:tauri:android` e `build:apk` no `package.json` para inicializar `src-tauri/gen/android`, compilar e assinar o `.apk` em `dist-installer/`.
+  - Job `publish-android-apk` adicionado ao workflow `.github/workflows/release.yml` para compilar, assinar e anexar o pacote `.apk` automaticamente às Releases do GitHub (e como artifact do Actions).
+  - Ajustes de compatibilidade Android em `src-tauri/src/lib.rs` (`resolve_db_path` com `app_data_dir()` e `open_external_url` via `am start`) e detecção de `.apk` no verificador de atualizações (`src/core/version.ts`).
+
 ## [1.4.0] - 2026-12-12
 
 ### Added

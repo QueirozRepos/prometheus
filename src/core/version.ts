@@ -94,13 +94,18 @@ export async function checkForUpdates(): Promise<UpdateCheckResult> {
         )
           ? rel.assets
           : [];
-        const isLinux =
-          typeof navigator !== "undefined" &&
-          /linux/i.test(`${navigator.userAgent} ${navigator.platform}`);
-        const installerAsset = isLinux
-          ? assets.find((a) => /\.deb$/i.test(a.name || "")) ||
-            assets.find((a) => /\.appimage$/i.test(a.name || ""))
-          : assets.find((a) => /\.(exe|msi)$/i.test(a.name || ""));
+        const ua =
+          typeof navigator !== "undefined"
+            ? `${navigator.userAgent} ${navigator.platform}`
+            : "";
+        const isAndroid = /android/i.test(ua);
+        const isLinux = !isAndroid && /linux/i.test(ua);
+        const installerAsset = isAndroid
+          ? assets.find((a) => /\.apk$/i.test(a.name || ""))
+          : isLinux
+            ? assets.find((a) => /\.deb$/i.test(a.name || "")) ||
+              assets.find((a) => /\.appimage$/i.test(a.name || ""))
+            : assets.find((a) => /\.(exe|msi)$/i.test(a.name || ""));
         return buildResult(tag, "release", {
           releaseName: rel.name || tag,
           releaseNotes: rel.body || null,

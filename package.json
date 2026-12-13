@@ -1,7 +1,7 @@
 {
   "name": "prometheus",
   "private": true,
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Prometheus — Plataforma modular desktop (Tauri + Servidor Local + SQLite)",
   "repository": {
     "type": "git",
@@ -16,8 +16,10 @@
     "build:launcher": "powershell -NoProfile -ExecutionPolicy Bypass -File installer/build-launcher.ps1",
     "bootstrap:tauri": "powershell -NoProfile -ExecutionPolicy Bypass -File installer/bootstrap-tauri.ps1",
     "bootstrap:tauri:linux": "bash installer/bootstrap-tauri.sh",
+    "bootstrap:tauri:android": "bash installer/bootstrap-android.sh",
     "build:deb": "tauri build --bundles deb",
     "build:linux": "tauri build --bundles deb,appimage",
+    "build:apk": "tauri android build --apk --target aarch64",
     "release": "node scripts/bump-version.mjs",
     "preview": "vite preview",
     "tauri": "tauri",

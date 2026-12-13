@@ -60,7 +60,15 @@ fn open_external_url(url: String) -> Result<(), String> {
             .map_err(|e| format!("Falha ao abrir navegador: {e}"))?;
     }
 
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    #[cfg(target_os = "android")]
+    {
+        std::process::Command::new("am")
+            .args(["start", "-a", "android.intent.action.VIEW", "-d", valid_url])
+            .spawn()
+            .map_err(|e| format!("Falha ao abrir navegador no Android: {e}"))?;
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "android")))]
     {
         std::process::Command::new("xdg-open")
             .arg(valid_url)
@@ -176,7 +184,8 @@ async fn install_update(
 }
 
 fn resolve_db_path(app: &tauri::App) -> PathBuf {
-    if cfg!(debug_assertions) {
+    #[cfg(all(debug_assertions, not(target_os = "android")))]
+    {
         if let Ok(cwd) = std::env::current_dir() {
             // When running `tauri dev`, cwd may be `src-tauri` or the project root
             let base = if cwd.ends_with("src-tauri") {
@@ -189,7 +198,8 @@ fn resolve_db_path(app: &tauri::App) -> PathBuf {
     }
 
     app.path()
-        .data_dir()
+        .app_data_dir()
+        .or_else(|_| app.path().data_dir())
         .unwrap_or_else(|_| PathBuf::from("."))
         .join("prometheus")
         .join("prometheus.db")

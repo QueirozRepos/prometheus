@@ -63,3 +63,91 @@ jobs:
           releaseDraft: false
           prerelease: false
           args: --bundles ${{ matrix.bundles }}
+
+  publish-android-apk:
+    needs: publish-tauri
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK and Build Tools
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust stable (Android ARM64)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Initialize Tauri Android
+        run: npx tauri android init --ci
+
+      - name: Build Android APK (arm64)
+        run: npx tauri android build --apk --target aarch64
+
+      - name: Sign Android APK
+        run: |
+          RAW_APK="$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' | head -n 1)"
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [ -z "$VERSION" ] || [ "$VERSION" = "main" ]; then
+            VERSION="$(node -e "console.log(require('./package.json').version)")"
+          fi
+          mkdir -p dist-installer
+          OUT_APK="dist-installer/Prometheus-v${VERSION}-android-arm64.apk"
+
+          if [[ "$RAW_APK" == *-unsigned.apk ]]; then
+            keytool -genkeypair -v \
+              -keystore /tmp/prometheus-ci.keystore \
+              -alias prometheus \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass prometheus -keypass prometheus \
+              -dname "CN=Prometheus, OU=CI, O=Prometheus, L=CI, ST=CI, C=BR"
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign \
+              --ks /tmp/prometheus-ci.keystore \
+              --ks-key-alias prometheus \
+              --ks-pass pass:prometheus \
+              --key-pass pass:prometheus \
+              --out "$OUT_APK" \
+              "$RAW_APK"
+          else
+            cp "$RAW_APK" "$OUT_APK"
+          fi
+          echo "APK_PATH=$OUT_APK" >> "$GITHUB_ENV"
+
+      - name: Upload APK workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: prometheus-android-apk
+          path: ${{ env.APK_PATH }}
+
+      - name: Attach APK to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ github.ref_name }}" "${{ env.APK_PATH }}" --clobber
