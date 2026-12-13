@@ -4,6 +4,11 @@ Todas as alterações notáveis deste projeto serão documentadas neste arquivo.
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-12
+
+### Fixed
+- Corrigido o job `publish-android-apk` em `.github/workflows/release.yml` para usar diretamente o Android SDK pré-instalado no runner Ubuntu (`/usr/local/lib/android/sdk`) em vez da action `android-actions/setup-android@v3` que falhou na versão `v1.5.0`.
+
 ## [1.5.0] - 2026-12-12
 
 ### Added
