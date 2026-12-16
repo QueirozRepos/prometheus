@@ -79,35 +79,35 @@ export function Dashboard({
           </p>
         </div>
 
-        <div className="flex items-center gap-6 shrink-0">
-          <div>
-            <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+        <div className="grid grid-cols-3 gap-3 sm:flex sm:items-center sm:gap-6 shrink-0">
+          <div className="p-2.5 sm:p-0 rounded-xl sm:rounded-none bg-white/60 dark:bg-night-card/60 sm:bg-transparent border border-slate-200/70 dark:border-night-line sm:border-0">
+            <div className="text-[10px] sm:text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400 truncate">
               Plugins Ativos
             </div>
-            <div className="text-2xl font-bold text-slate-800 dark:text-slate-100 mt-0.5">
+            <div className="text-xl sm:text-2xl font-bold text-slate-800 dark:text-slate-100 mt-0.5">
               {activeCount}
               <span className="text-xs font-normal text-slate-400">/{plugins.length}</span>
             </div>
           </div>
 
-          <wa-divider orientation="vertical" className="h-10" />
+          <wa-divider orientation="vertical" className="hidden sm:block h-10" />
 
-          <div>
-            <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Acessos Salvos
+          <div className="p-2.5 sm:p-0 rounded-xl sm:rounded-none bg-white/60 dark:bg-night-card/60 sm:bg-transparent border border-slate-200/70 dark:border-night-line sm:border-0">
+            <div className="text-[10px] sm:text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400 truncate">
+              Acessos
             </div>
-            <div className="text-2xl font-bold text-slate-800 dark:text-slate-100 mt-0.5">
+            <div className="text-xl sm:text-2xl font-bold text-slate-800 dark:text-slate-100 mt-0.5">
               {totalOpens}
             </div>
           </div>
 
-          <wa-divider orientation="vertical" className="h-10" />
+          <wa-divider orientation="vertical" className="hidden sm:block h-10" />
 
-          <div>
-            <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1">
+          <div className="p-2.5 sm:p-0 rounded-xl sm:rounded-none bg-white/60 dark:bg-night-card/60 sm:bg-transparent border border-slate-200/70 dark:border-night-line sm:border-0">
+            <div className="text-[10px] sm:text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1 truncate">
               <wa-icon name="database" /> SQLite
             </div>
-            <div className="text-sm font-bold text-emerald-600 dark:text-emerald-400 mt-1.5">
+            <div className="text-xs sm:text-sm font-bold text-emerald-600 dark:text-emerald-400 mt-1.5 truncate">
               {health?.ok ? `${health.tables.length} tabelas` : "Offline"}
             </div>
           </div>
@@ -131,7 +131,7 @@ export function Dashboard({
           </wa-input>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 sm:pb-0 sm:flex-wrap">
           {categories.map((cat) => (
             <wa-button
               key={cat}

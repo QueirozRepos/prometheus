@@ -116,6 +116,12 @@ jobs:
       - name: Initialize Tauri Android
         run: npx tauri android init --ci
 
+      - name: Copy Prometheus Android launcher icons
+        run: |
+          if [ -d "src-tauri/icons/android" ]; then
+            cp -rf src-tauri/icons/android/* src-tauri/gen/android/app/src/main/res/
+          fi
+
       - name: Configure Android cleartext HTTP for local server (127.0.0.1)
         run: |
           node -e '

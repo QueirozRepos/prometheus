@@ -76,12 +76,12 @@ async function request<T>(path: string, init?: RequestInit, skipAuthRedirect = f
     );
   }
 
-  const data = await res.json().catch(() => ({}));
+  const data = await res.json().catch(() => null);
   if (res.status === 401 && !skipAuthRedirect) {
     notifyUnauthorized();
   }
-  if (!res.ok || data.ok === false) {
-    throw new Error(data.error || `Erro HTTP ${res.status}`);
+  if (!res.ok || !data || typeof data !== "object" || data.ok === false) {
+    throw new Error(data?.error || `Erro HTTP ${res.status}`);
   }
   return data as T;
 }
@@ -122,7 +122,7 @@ export const localApi = {
   },
 
   async login(identifier: string, password: string): Promise<{ token: string; user: AuthUser }> {
-    return request<{ token: string; user: AuthUser }>(
+    const res = await request<{ token?: string; user?: AuthUser }>(
       "/api/auth/login",
       {
         method: "POST",
@@ -130,10 +130,14 @@ export const localApi = {
       },
       true
     );
+    if (!res.token || !res.user?.username) {
+      throw new Error("Resposta inválida do servidor ao autenticar.");
+    }
+    return { token: res.token, user: res.user };
   },
 
   async register(username: string, email: string, password: string): Promise<{ token: string; user: AuthUser }> {
-    return request<{ token: string; user: AuthUser }>(
+    const res = await request<{ token?: string; user?: AuthUser }>(
       "/api/auth/register",
       {
         method: "POST",
@@ -141,10 +145,17 @@ export const localApi = {
       },
       true
     );
+    if (!res.token || !res.user?.username) {
+      throw new Error("Resposta inválida do servidor ao criar conta.");
+    }
+    return { token: res.token, user: res.user };
   },
 
   async getMe(): Promise<AuthUser> {
-    const res = await request<{ user: AuthUser }>("/api/auth/me");
+    const res = await request<{ user?: AuthUser }>("/api/auth/me");
+    if (!res.user?.username) {
+      throw new Error("Sessão inválida ou resposta incompleta do servidor.");
+    }
     return res.user;
   },
 

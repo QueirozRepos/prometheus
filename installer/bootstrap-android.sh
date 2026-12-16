@@ -58,6 +58,11 @@ if [ ! -d "$ROOT_DIR/src-tauri/gen/android" ]; then
   npx tauri android init --ci
 fi
 
+# 6.0.1 Copia os ícones do Prometheus para os recursos Android (sobrescreve o ícone padrão do Tauri)
+if [ -d "$ROOT_DIR/src-tauri/icons/android" ] && [ -d "$ROOT_DIR/src-tauri/gen/android/app/src/main/res" ]; then
+  cp -rf "$ROOT_DIR/src-tauri/icons/android/"* "$ROOT_DIR/src-tauri/gen/android/app/src/main/res/"
+fi
+
 # 6.1 Garante permissão de tráfego HTTP local (127.0.0.1) no Android WebView
 node -e '
   const fs = require("fs");

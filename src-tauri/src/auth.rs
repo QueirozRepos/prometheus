@@ -17,11 +17,6 @@ const PBKDF2_ITERATIONS: u32 = 100_000;
 const PBKDF2_KEYLEN: usize = 32;
 const SESSION_TTL_DAYS: i64 = 30;
 
-const SEED_USER_ID: &str = "usr_seed_removed";
-const SEED_USERNAME: &str = "seed_user";
-const SEED_EMAIL: &str = "seed@example.invalid";
-const SEED_PASSWORD_PLAIN: &str = "REDACTED_SEED_PASSWORD";
-
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthUser {
@@ -242,29 +237,43 @@ pub fn init_auth_and_migrate_schema(conn: &Connection) -> Result<(), String> {
     )
     .map_err(|e| format!("Falha ao inicializar schema de autenticação: {e}"))?;
 
-    let existing_seed: Option<String> = conn
+    ensure_column(conn, "plugins", "tested_for_version", "TEXT DEFAULT '1.0.0'")?;
+    ensure_column(conn, "plugins", "owner_user_id", "TEXT")?;
+
+    let first_user_id: Option<String> = conn
         .query_row(
-            "SELECT id FROM users WHERE id = ?1 OR LOWER(username) = LOWER(?2) OR LOWER(email) = LOWER(?3)",
-            params![SEED_USER_ID, SEED_USERNAME, SEED_EMAIL],
+            "SELECT id FROM users ORDER BY created_at ASC LIMIT 1",
+            [],
             |r| r.get(0),
         )
         .optional()
         .map_err(|e| e.to_string())?;
 
-    let owner_id = existing_seed.clone().unwrap_or_else(|| SEED_USER_ID.to_string());
-    if existing_seed.is_none() {
-        let hash = hash_password(SEED_PASSWORD_PLAIN)?;
-        let now = Utc::now().to_rfc3339();
-        conn.execute(
-            "INSERT INTO users (id, username, email, password_hash, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![SEED_USER_ID, SEED_USERNAME, SEED_EMAIL, hash, now],
-        )
-        .map_err(|e| e.to_string())?;
-    }
-
-    ensure_column(conn, "plugins", "tested_for_version", "TEXT DEFAULT '1.0.0'")?;
-    ensure_column(conn, "plugins", "owner_user_id", "TEXT")?;
+    let Some(owner_id) = first_user_id else {
+        // Banco limpo sem usuários: garante apenas que plugin_kv tenha a coluna user_id
+        if table_exists(conn, "plugin_kv") {
+            let kv_cols = get_table_columns(conn, "plugin_kv");
+            if !kv_cols.iter().any(|c| c == "user_id") {
+                conn.execute_batch(
+                    "
+                    DROP TABLE IF EXISTS plugin_kv;
+                    CREATE TABLE plugin_kv (
+                        user_id TEXT NOT NULL,
+                        plugin_id TEXT NOT NULL,
+                        key TEXT NOT NULL,
+                        value_json TEXT NOT NULL,
+                        updated_at TEXT NOT NULL,
+                        PRIMARY KEY (user_id, plugin_id, key),
+                        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+                        FOREIGN KEY (plugin_id) REFERENCES plugins(id) ON DELETE CASCADE
+                    );
+                    ",
+                )
+                .map_err(|e| format!("Falha ao recriar plugin_kv: {e}"))?;
+            }
+        }
+        return Ok(());
+    };
 
     let existing_prefs_count: i64 = conn
         .query_row(
@@ -795,9 +804,10 @@ mod tests {
 
     #[test]
     fn pbkdf2_hash_and_verify_roundtrip() {
-        let hash = hash_password(SEED_PASSWORD_PLAIN).expect("hash should succeed");
+        let sample_password = "SamplePassword#123";
+        let hash = hash_password(sample_password).expect("hash should succeed");
         assert!(hash.starts_with("pbkdf2_sha256$100000$"));
-        assert!(verify_password(SEED_PASSWORD_PLAIN, &hash));
+        assert!(verify_password(sample_password, &hash));
         assert!(!verify_password("wrong_password", &hash));
     }
 
@@ -820,14 +830,10 @@ mod tests {
         {
             let db = crate::db::Database::open(&temp_path).expect("first open should succeed");
             let conn = db.lock_conn().expect("lock should succeed");
-            let stored_hash: String = conn
-                .query_row(
-                    "SELECT password_hash FROM users WHERE id = ?1",
-                    params![SEED_USER_ID],
-                    |r| r.get(0),
-                )
-                .expect("seed user should exist");
-            assert!(verify_password(SEED_PASSWORD_PLAIN, &stored_hash));
+            let users_count: i64 = conn
+                .query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))
+                .expect("users table should exist");
+            assert_eq!(users_count, 0, "fresh database must start with zero users");
         }
 
         // Re-opening an already-migrated DB must succeed cleanly

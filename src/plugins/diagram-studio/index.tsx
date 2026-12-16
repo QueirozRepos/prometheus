@@ -979,9 +979,9 @@ function DiagramStudioInner({ ctx }: { ctx: PluginContext }) {
       />
 
       {/* Área principal: Sidebar + Canvas + Inspetor */}
-      <div className="flex-1 flex min-h-0 overflow-hidden">
+      <div className="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
         {sidebarOpen && (
-          <aside className="w-60 shrink-0 border-r border-slate-200 dark:border-night-line bg-slate-50/60 dark:bg-slate-900/30 flex flex-col">
+          <aside className="w-full md:w-60 max-h-52 md:max-h-none shrink-0 border-b md:border-b-0 md:border-r border-slate-200 dark:border-night-line bg-slate-50/60 dark:bg-slate-900/30 flex flex-col">
             <div className="p-3 border-b border-slate-200 dark:border-night-line flex items-center justify-between">
               <span className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
                 Diagramas

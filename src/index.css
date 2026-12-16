@@ -323,5 +323,31 @@ body {
   font-family: var(--font-sans);
   background-color: var(--surface-app);
   margin: 0;
-  min-height: 100vh;
+  min-height: 100dvh;
+  overflow-x: hidden;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Melhorias Mobile / Safe Area e Scroll Horizontal */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+wa-dialog::part(panel) {
+  max-width: calc(100vw - 1.5rem);
+  max-height: calc(100dvh - 2rem);
+}
+
+@media (max-width: 640px) {
+  :root[data-density="compact"] main,
+  :root[data-density="comfortable"] main,
+  :root[data-density="spacious"] main {
+    padding-top: 1rem;
+    padding-bottom: 1.5rem;
+  }
 }

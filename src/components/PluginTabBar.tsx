@@ -133,9 +133,9 @@ export function PluginTabBar({
     <nav
       ref={navRef}
       aria-label="Abas de plugins abertos"
-      className="sticky top-16 z-30 bg-white/95 dark:bg-night-card/95 backdrop-blur-sm border-b border-slate-200 dark:border-night-line shadow-2xs"
+      className="sticky top-14 sm:top-16 z-30 bg-white/95 dark:bg-night-card/95 backdrop-blur-sm border-b border-slate-200 dark:border-night-line shadow-2xs"
     >
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-2">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 flex items-center justify-between gap-2">
         <div
           role="tablist"
           aria-label="Plugins abertos"

@@ -30,25 +30,25 @@ export function Header({
   const hasUpdate = updateInfo?.status === "update-available";
 
   return (
-    <header className="sticky top-0 z-40 prometheus-header wa-dark text-white shadow-md border-b border-white/10">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3 min-w-0">
+    <header className="sticky top-0 z-40 prometheus-header wa-dark text-white shadow-md border-b border-white/10 pt-[env(safe-area-inset-top)]">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <button
             type="button"
             onClick={onGoHome}
-            className="flex items-center gap-3 group focus:outline-none text-left cursor-pointer"
+            className="flex items-center gap-2 sm:gap-3 group focus:outline-none text-left cursor-pointer min-w-0"
             title="Voltar ao Dashboard"
           >
-            <div className="w-10 h-10 rounded-lg bg-black/35 border border-white/15 p-1.5 flex items-center justify-center shadow-sm group-hover:scale-105 transition">
+            <div className="w-8 h-8 sm:w-10 sm:h-10 shrink-0 rounded-lg bg-black/35 border border-white/15 p-1 sm:p-1.5 flex items-center justify-center shadow-sm group-hover:scale-105 transition">
               <img
                 src="/icon.png"
                 alt="Prometheus"
                 className="w-full h-full object-contain drop-shadow-[0_0_6px_rgba(255,120,0,0.65)]"
               />
             </div>
-            <div className="leading-tight">
+            <div className="leading-tight min-w-0">
               <div className="flex items-center gap-2">
-                <h1 className="font-display text-xl sm:text-2xl font-bold tracking-wide uppercase">
+                <h1 className="font-display text-lg sm:text-2xl font-bold tracking-wide uppercase truncate">
                   Prometheus
                 </h1>
                 <wa-tag
@@ -71,14 +71,14 @@ export function Header({
                   {hasUpdate ? ` → v${updateInfo?.latestVersion}` : ""}
                 </wa-tag>
               </div>
-              <p className="text-[11px] text-white/70 truncate">
+              <p className="hidden sm:block text-[11px] text-white/70 truncate">
                 {activePluginName ? `Plugin ativo: ${activePluginName}` : "Motor de ferramentas de desenvolvimento"}
               </p>
             </div>
           </button>
         </div>
 
-        <div className="flex items-center gap-2 sm:gap-2.5">
+        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
           <wa-tooltip for="btn-server-status">
             Inspecionar servidor local e banco SQLite
           </wa-tooltip>
@@ -95,7 +95,10 @@ export function Header({
               className={`w-2 h-2 rounded-full inline-block ${isOnline ? "bg-emerald-400 shadow-[0_0_8px_#34d399]" : "bg-rose-400"
                 }`}
             />
-            <span className="font-mono text-[11px]">
+            <span className="sm:hidden font-mono text-[11px]">
+              {isOnline ? "On" : "Off"}
+            </span>
+            <span className="hidden sm:inline font-mono text-[11px]">
               {isOnline ? `127.0.0.1:${health?.port}` : "Servidor offline"}
             </span>
             {isOnline && (
@@ -141,7 +144,7 @@ export function Header({
             <div className="flex items-center gap-1.5 pl-2 border-l border-white/15">
               <wa-tag size="s" appearance="outlined" className="hidden md:inline-flex">
                 <wa-icon slot="start" name="user" />
-                {user.username}
+                {user?.username ?? ""}
               </wa-tag>
               <wa-tooltip for="btn-logout">Sair da conta</wa-tooltip>
               <wa-button

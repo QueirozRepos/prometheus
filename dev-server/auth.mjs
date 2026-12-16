@@ -8,13 +8,6 @@ const PBKDF2_ITERATIONS = 100_000;
 const PBKDF2_KEYLEN = 32;
 const SESSION_TTL_DAYS = 30;
 
-export const SEED_USER = {
-  id: "usr_seed_removed",
-  username: "seed_user",
-  email: "seed@example.invalid",
-  passwordPlain: "REDACTED_SEED_PASSWORD",
-};
-
 export function hashPassword(password) {
   const salt = crypto.randomBytes(16);
   const derived = crypto.pbkdf2Sync(
@@ -116,28 +109,37 @@ export function initAuthAndMigrateSchema(db) {
     );
   `);
 
-  // 1. Garante que a conta principal exista para receber os dados portados
-  const existingSeed = db
-    .prepare(`SELECT id FROM users WHERE id = ? OR LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?)`)
-    .get(SEED_USER.id, SEED_USER.username, SEED_USER.email);
-
-  const ownerId = existingSeed ? existingSeed.id : SEED_USER.id;
-  if (!existingSeed) {
-    db.prepare(
-      `INSERT INTO users (id, username, email, password_hash, created_at)
-       VALUES (?, ?, ?, ?, ?)`
-    ).run(
-      SEED_USER.id,
-      SEED_USER.username,
-      SEED_USER.email,
-      hashPassword(SEED_USER.passwordPlain),
-      new Date().toISOString()
-    );
-  }
-
-  // 2. Migra colunas em plugins + preferências por usuário
+  // 1. Garante colunas em plugins e verifica se já existe algum usuário para migração legada
   ensureColumn(db, "plugins", "tested_for_version", "TEXT DEFAULT '1.0.0'");
   ensureColumn(db, "plugins", "owner_user_id", "TEXT");
+
+  const firstUser = db
+    .prepare(`SELECT id FROM users ORDER BY created_at ASC LIMIT 1`)
+    .get();
+
+  if (!firstUser) {
+    if (tableExists(db, "plugin_kv")) {
+      const kvCols = getTableColumns(db, "plugin_kv");
+      if (!kvCols.includes("user_id")) {
+        db.exec(`
+          DROP TABLE IF EXISTS plugin_kv;
+          CREATE TABLE plugin_kv (
+            user_id TEXT NOT NULL,
+            plugin_id TEXT NOT NULL,
+            key TEXT NOT NULL,
+            value_json TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (user_id, plugin_id, key),
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+            FOREIGN KEY (plugin_id) REFERENCES plugins(id) ON DELETE CASCADE
+          );
+        `);
+      }
+    }
+    return;
+  }
+
+  const ownerId = firstUser.id;
 
   // Copia preferências iniciais para o usuário principal se ainda não tiver prefs
   const existingPrefsCount = Number(

@@ -4,6 +4,17 @@ Todas as alterações notáveis deste projeto serão documentadas neste arquivo.
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-16
+
+### Changed
+- Melhorias abrangentes de UI/UX para dispositivos móveis (`viewport-fit=cover`, suporte a `safe-area-inset`, `100dvh`, bloqueio de overflow horizontal, modais adaptáveis ao viewport, cabeçalho compacto em `Header.tsx`, grid de métricas/filtros responsivos em `Dashboard.tsx`, cabeçalho compacto em `PluginWorkspace.tsx` e sidebar empilhável em `diagram-studio`).
+- Removido o usuário padrão (`SEED_USER`) na inicialização do banco SQLite (`src-tauri/src/auth.rs` e `dev-server/auth.mjs`), garantindo que qualquer nova instalação comece com 0 usuários.
+
+### Fixed
+- Corrigido erro `401 Unauthorized` ao executar testes na **Central de Testes** (`src/plugins/central-testes/runner.ts`), garantindo o envio do cabeçalho de autenticação da sessão Prometheus (`getAuthHeaders()`) nas requisições ao proxy local `/api/tests/proxy`.
+- Corrigido erro `Cannot read properties of undefined (reading 'username')` na autenticação (`src/core/api.ts`, `src/App.tsx` e `src/components/Header.tsx`) com validação de payload e acesso seguro.
+- Garantida a cópia explícita dos ícones `src-tauri/icons/android/*` para `src-tauri/gen/android/app/src/main/res/` após `npx tauri android init --ci` em `.github/workflows/release.yml` e `installer/bootstrap-android.sh`, corrigindo o ícone do `.apk` no Android.
+
 ## [1.6.0] - 2026-12-16
 
 ### Added

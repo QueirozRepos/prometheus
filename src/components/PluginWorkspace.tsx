@@ -68,10 +68,10 @@ const plugin: PluginModule = {
 export default plugin;`;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-2">
-          <wa-breadcrumb>
+    <div className="space-y-4 sm:space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+        <div className="space-y-2 min-w-0">
+          <wa-breadcrumb className="hidden sm:block">
             <wa-breadcrumb-item onClick={onBack} className="cursor-pointer">
               <wa-icon slot="start" name="house" />
               Dashboard
@@ -79,21 +79,21 @@ export default plugin;`;
             <wa-breadcrumb-item>{plugin.name}</wa-breadcrumb-item>
           </wa-breadcrumb>
 
-          <div className="flex items-center gap-3">
-            <wa-button size="s" appearance="outlined" variant="neutral" onClick={onBack}>
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+            <wa-button size="s" appearance="outlined" variant="neutral" onClick={onBack} className="shrink-0">
               <wa-icon slot="start" name="arrow-left" />
-              Voltar
+              <span className="hidden sm:inline">Voltar</span>
             </wa-button>
 
             <div
-              className={`w-10 h-10 rounded-xl flex items-center justify-center ${accent.iconBg} ${accent.iconText}`}
+              className={`w-9 h-9 sm:w-10 sm:h-10 shrink-0 rounded-xl flex items-center justify-center ${accent.iconBg} ${accent.iconText}`}
             >
               <Icon className="w-5 h-5" />
             </div>
 
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">
+                <h2 className="text-lg sm:text-xl font-bold text-slate-800 dark:text-slate-100 truncate">
                   {plugin.name}
                 </h2>
                 <wa-tag size="s" variant="neutral" className="font-mono">
@@ -104,13 +104,16 @@ export default plugin;`;
                     size="s"
                     variant={plugin.testedForVersion === APP_VERSION ? "success" : "warning"}
                     title={`Testado para Prometheus v${plugin.testedForVersion}`}
+                    className="hidden sm:inline-flex"
                   >
                     <wa-icon slot="start" name="shield-halved" />
                     Prometheus v{plugin.testedForVersion}
                   </wa-tag>
                 )}
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">{plugin.description}</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-2 sm:line-clamp-none">
+                {plugin.description}
+              </p>
             </div>
           </div>
         </div>

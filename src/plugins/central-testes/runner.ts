@@ -1,3 +1,4 @@
+import { getAuthHeaders } from "../../core/auth";
 import type { createTestsApi } from "./api";
 import { extractStructure, parseSchemaObj, resolveEndpointRoute, validateNode } from "./schema-utils";
 import type {
@@ -118,7 +119,12 @@ export async function executeModuleTests(params: {
       }
       if (moduleData.timeout_ms) proxyUrl += `&timeout=${moduleData.timeout_ms}`;
 
-      const response = await fetch(proxyUrl, { method: "GET" });
+      const response = await fetch(proxyUrl, {
+        method: "GET",
+        headers: {
+          ...getAuthHeaders(),
+        },
+      });
       durationMs = Math.round(performance.now() - reqStart);
       responseStatus = response.status;
       rawText = await response.text();

@@ -158,7 +158,7 @@ export function AuthScreen({
   };
 
   return (
-    <div className="prometheus-themed min-h-screen flex flex-col items-center justify-center px-4 py-10 bg-app-bg dark:bg-night-bg text-slate-800 dark:text-slate-100">
+    <div className="prometheus-themed min-h-[100dvh] flex flex-col items-center justify-center px-3 sm:px-4 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))] bg-app-bg dark:bg-night-bg text-slate-800 dark:text-slate-100">
       <div className="w-full max-w-md space-y-6">
         <div className="text-center space-y-3">
           <div className="w-16 h-16 mx-auto rounded-2xl bg-black/80 border border-white/15 p-2.5 flex items-center justify-center shadow-lg">

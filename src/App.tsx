@@ -465,7 +465,7 @@ export default function App() {
         onRetryHealth={bootstrap}
         onAuthenticated={(authenticatedUser) => {
           setUser(authenticatedUser);
-          notify(`Bem-vindo, ${authenticatedUser.username}!`, "success");
+          notify(`Bem-vindo, ${authenticatedUser?.username ?? "usuário"}!`, "success");
           bootstrap();
         }}
       />
@@ -581,7 +581,7 @@ export default function App() {
         </div>
       )}
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-8 min-w-0">
         <div className={activeTabId === null ? "block" : "hidden"}>
           <Dashboard
             plugins={plugins}
@@ -612,7 +612,7 @@ export default function App() {
         ))}
       </main>
 
-      <footer className="bg-white dark:bg-night-card border-t border-slate-200 dark:border-night-line py-3.5 text-center text-xs text-slate-500 dark:text-slate-400">
+      <footer className="bg-white dark:bg-night-card border-t border-slate-200 dark:border-night-line py-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] px-3 text-center text-xs text-slate-500 dark:text-slate-400">
         PROMETHEUS v{APP_VERSION} &copy; 2026 — Plataforma Desktop Modular (Tauri + Servidor Local +
         SQLite)
       </footer>
