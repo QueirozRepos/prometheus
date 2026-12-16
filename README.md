@@ -4,9 +4,11 @@ Plataforma desktop modular construída com **Tauri**, **servidor HTTP local embu
 
 ## Arquitetura
 
-- **Desktop Shell (Tauri):** `src-tauri/`
+- **Desktop Shell (Tauri):** `src-tauri/` (Windows, Linux e Android `.apk`)
+- **Abas Reordenáveis e Janelas Destacadas (Desktop):** arraste as abas de plugins para reordená-las ou arraste uma aba para fora do aplicativo para abri-la em uma nova janela nativa; para retornar, clique em **Fixar de volta** ou arraste a janela sobre a barra superior do Prometheus.
 - **Servidor HTTP Local Embutido (Axum/Rust):** sobe automaticamente em `http://127.0.0.1:47821` (com fallback para porta livre) ao iniciar o app e informa a URL exata ao frontend via comando IPC `get_server_info`.
-- **Banco de Dados SQLite Local (`rusqlite` bundled):** inicializado automaticamente em `data/prometheus.db` (desenvolvimento), `%APPDATA%\prometheus\prometheus.db` (produção Windows) ou `~/.local/share/app.prometheus/prometheus.db` (produção Linux), em modo `WAL`, com tabelas do hub (`plugins`, `plugin_kv`, `app_settings`), da **Central de Testes** (`test_projects`, `test_modules`, `test_module_endpoints`, `api_credentials`, `test_environments`, `test_runs`) e do **Gerenciador de Projetos** (`tasks`, `checklist_templates`, `checklist_template_items`, `task_checklist_items`).
+- **Banco de Dados SQLite Local (`rusqlite` bundled) + Turso:** inicializado automaticamente em `data/prometheus.db` (desenvolvimento), `%APPDATA%\prometheus\prometheus.db` (Windows), `~/.local/share/app.prometheus/prometheus.db` (Linux) ou `app_data_dir` (Android), em modo `WAL`, com sincronização opcional via **Turso (libSQL)**.
+- **Importação de `.db`, Turso na Tela de Login e Backups Automáticos:** na tela de login, o botão de engrenagem permite conectar ao Turso ou importar um arquivo `.db` antes de autenticar. Sempre que o banco é substituído ou conectado ao Turso, um backup automático é salvo na pasta `backups/` e pode ser visualizado ou restaurado pelo usuário logado em **Status do Servidor**.
 - **Aparência Customizável:** 4 temas globais (*Prometheus Fire*, *Clean Light*, *Midnight Ocean* e *Emerald Carbon*), formato de bordas, estilo de superfície, densidade e escala de fonte aplicados automaticamente no Hub e em todos os plugins.
 - **Verificador de Atualizações via GitHub:** exibe a versão instalada no cabeçalho e consulta automaticamente as releases/tags públicas do repositório `QueirozRepos/prometheus`.
 - **Frontend Modular (React + TypeScript + Vite + Tailwind CSS):** `src/`
@@ -42,6 +44,10 @@ npm install
 - **Windows:** requer Rust + Visual Studio C++ Build Tools (`npm run tauri dev`)
 - **Ubuntu/Debian:** requer Rust + dependências nativas do WebKitGTK (`npm run tauri dev`)
   - Para gerar apenas o instalador Ubuntu `.deb`: `npm run build:deb` (ou `npm run build:linux` para `.deb` + `.AppImage`)
+
+### Android (`.apk`)
+- Requer JDK 17, Android SDK/NDK e target `aarch64-linux-android` no Rust (`npm run bootstrap:tauri:android` no Linux/macOS ou via GitHub Actions).
+- Os builds automáticos para **Windows (`.exe`/`.msi`)**, **Linux (`.deb`/`.AppImage`)** e **Android (`.apk`)** também são gerados e publicados automaticamente pelo workflow `.github/workflows/release.yml` ao enviar uma tag `v*`.
 
 ### Modo Navegador com Servidor Local + SQLite (Node 22+)
 ```bash

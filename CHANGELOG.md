@@ -4,6 +4,19 @@ Todas as alterações notáveis deste projeto serão documentadas neste arquivo.
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-16
+
+### Added
+- Reordenação de abas de plugins abertos por arraste em `PluginTabBar.tsx`.
+- Suporte a destacar abas de plugins para novas janelas nativas no desktop (`WebviewWindow`) arrastando a aba para fora do app ou pelo botão na aba, com botão **"Fixar de volta"** e reacoplamento automático ao arrastar a janela sobre a barra superior do Prometheus (`src/core/window-tabs.ts`, `src/App.tsx`, `src-tauri/capabilities/default.json`).
+- Botão de engrenagem na tela de login (`AuthScreen.tsx`) para **conectar ao Turso** ou **importar arquivo `.db`** antes de autenticar, funcionando no Desktop e no Android.
+- Backup automático de segurança do banco `.db` anterior (na pasta `backups/` com `PRAGMA wal_checkpoint(TRUNCATE)`) antes de importar um `.db` ou conectar ao Turso, com listagem, notificação pós-login e restauração em `ServerStatusModal.tsx`.
+- Documentação das novas funcionalidades e builds multiplataforma atualizada no `README.md`.
+
+### Fixed
+- Gerados os ícones multiplataforma e Android (`src-tauri/icons/android/mipmap-*`) a partir de `public/icon.svg` para que o `.apk` utilize o ícone de fogo do Prometheus.
+- Configurado `network_security_config.xml` e `android:usesCleartextTraffic="true"` no build Android (`.github/workflows/release.yml` e `installer/bootstrap-android.sh`), além de retentativas automáticas de conexão inicial em `src/App.tsx`, corrigindo o erro de servidor local offline (`127.0.0.1:47821`) no WebView Android.
+
 ## [1.5.1] - 2026-12-12
 
 ### Fixed

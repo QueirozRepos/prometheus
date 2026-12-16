@@ -99,21 +99,23 @@ pub struct TableRowsResponse {
     pub rows: Vec<Map<String, Value>>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbBackupInfo {
+    pub name: String,
+    pub path: String,
+    pub size_bytes: u64,
+    pub created_at: String,
+    pub reason: String,
+}
+
 pub struct Database {
     conn: Mutex<Connection>,
     path: PathBuf,
 }
 
 impl Database {
-    pub fn open(path: &Path) -> Result<Self, String> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| format!("Falha ao criar diretório do SQLite: {e}"))?;
-        }
-
-        let conn = Connection::open(path)
-            .map_err(|e| format!("Falha ao abrir banco SQLite em {}: {e}", path.display()))?;
-
+    fn configure_and_migrate(conn: &Connection) -> Result<(), String> {
         conn.execute_batch(
             "
             PRAGMA journal_mode = WAL;
@@ -157,10 +159,23 @@ impl Database {
         )
         .map_err(|e| format!("Falha ao inicializar schema SQLite: {e}"))?;
 
-        crate::tests_api::init_tests_schema(&conn)?;
-        crate::manager_api::init_manager_schema(&conn)?;
-        crate::auth::init_auth_and_migrate_schema(&conn)?;
-        crate::turso_sync::init_sync_infra(&conn)?;
+        crate::tests_api::init_tests_schema(conn)?;
+        crate::manager_api::init_manager_schema(conn)?;
+        crate::auth::init_auth_and_migrate_schema(conn)?;
+        crate::turso_sync::init_sync_infra(conn)?;
+        Ok(())
+    }
+
+    pub fn open(path: &Path) -> Result<Self, String> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("Falha ao criar diretório do SQLite: {e}"))?;
+        }
+
+        let conn = Connection::open(path)
+            .map_err(|e| format!("Falha ao abrir banco SQLite em {}: {e}", path.display()))?;
+
+        Self::configure_and_migrate(&conn)?;
 
         Ok(Self {
             conn: Mutex::new(conn),
@@ -725,5 +740,218 @@ impl Database {
             columns,
             rows,
         })))
+    }
+
+    pub fn backups_dir(&self) -> PathBuf {
+        self.path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("backups")
+    }
+
+    fn sanitize_reason(reason: &str) -> String {
+        let cleaned: String = reason
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        let trimmed = cleaned.trim_matches('-');
+        if trimmed.is_empty() {
+            "manual".to_string()
+        } else {
+            trimmed.to_string()
+        }
+    }
+
+    fn parse_backup_reason(file_name: &str) -> String {
+        // Format: prometheus-backup-YYYYMMDD-HHMMSS-<reason>.db
+        let stem = file_name.strip_suffix(".db").unwrap_or(file_name);
+        if let Some(rest) = stem.strip_prefix("prometheus-backup-") {
+            // Skip YYYYMMDD-HHMMSS- (16 chars)
+            if rest.len() > 16 {
+                return rest[16..].to_string();
+            }
+        }
+        "backup".to_string()
+    }
+
+    fn create_backup_locked(
+        conn: &Connection,
+        db_path: &Path,
+        backups_dir: &Path,
+        reason: &str,
+    ) -> Result<Option<DbBackupInfo>, String> {
+        let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        if !db_path.exists() {
+            return Ok(None);
+        }
+        let meta = std::fs::metadata(db_path)
+            .map_err(|e| format!("Falha ao ler metadados do SQLite atual: {e}"))?;
+        if meta.len() == 0 {
+            return Ok(None);
+        }
+
+        std::fs::create_dir_all(backups_dir)
+            .map_err(|e| format!("Falha ao criar pasta de backups: {e}"))?;
+
+        let now = Utc::now();
+        let safe_reason = Self::sanitize_reason(reason);
+        let name = format!(
+            "prometheus-backup-{}-{}.db",
+            now.format("%Y%m%d-%H%M%S"),
+            safe_reason
+        );
+        let backup_path = backups_dir.join(&name);
+
+        std::fs::copy(db_path, &backup_path)
+            .map_err(|e| format!("Falha ao copiar backup do SQLite: {e}"))?;
+
+        let backup_meta = std::fs::metadata(&backup_path).ok();
+        Ok(Some(DbBackupInfo {
+            name,
+            path: backup_path.to_string_lossy().to_string(),
+            size_bytes: backup_meta.map(|m| m.len()).unwrap_or(meta.len()),
+            created_at: now.to_rfc3339(),
+            reason: safe_reason,
+        }))
+    }
+
+    pub fn create_backup(&self, reason: &str) -> Result<Option<DbBackupInfo>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let backups_dir = self.backups_dir();
+        Self::create_backup_locked(&conn, &self.path, &backups_dir, reason)
+    }
+
+    pub fn import_database_bytes(
+        &self,
+        bytes: &[u8],
+        reason: &str,
+    ) -> Result<Option<DbBackupInfo>, String> {
+        const SQLITE_MAGIC: &[u8; 16] = b"SQLite format 3\0";
+        if bytes.len() < 16 || &bytes[..16] != SQLITE_MAGIC {
+            return Err(
+                "Arquivo inválido: selecione um banco de dados SQLite (.db) válido.".to_string(),
+            );
+        }
+
+        let backups_dir = self.backups_dir();
+        std::fs::create_dir_all(&backups_dir)
+            .map_err(|e| format!("Falha ao preparar diretório de backups: {e}"))?;
+
+        let tmp_path = backups_dir.join(format!(".import-tmp-{}.db", Utc::now().timestamp_millis()));
+        std::fs::write(&tmp_path, bytes)
+            .map_err(|e| format!("Falha ao gravar arquivo temporário: {e}"))?;
+
+        // Valida integridade e aplica migrações antes de substituir o banco ativo
+        let validation_res = (|| -> Result<(), String> {
+            let tmp_conn = Connection::open(&tmp_path)
+                .map_err(|e| format!("Não foi possível abrir o .db importado: {e}"))?;
+            let integrity: String = tmp_conn
+                .query_row("PRAGMA integrity_check;", [], |r| r.get(0))
+                .map_err(|e| format!("Falha ao verificar integridade do .db: {e}"))?;
+            if integrity.to_lowercase() != "ok" {
+                return Err(format!("Banco SQLite corrompido: {integrity}"));
+            }
+            Self::configure_and_migrate(&tmp_conn)?;
+            let _ = tmp_conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+            Ok(())
+        })();
+
+        if let Err(err) = validation_res {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(err);
+        }
+
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let backup_info = Self::create_backup_locked(&conn, &self.path, &backups_dir, reason)?;
+
+        // Fecha conexão temporária substituindo pela dummy em memória antes de mover o arquivo
+        if let Ok(mem_conn) = Connection::open_in_memory() {
+            *conn = mem_conn;
+        }
+
+        let wal_path = PathBuf::from(format!("{}-wal", self.path.display()));
+        let shm_path = PathBuf::from(format!("{}-shm", self.path.display()));
+        let _ = std::fs::remove_file(&wal_path);
+        let _ = std::fs::remove_file(&shm_path);
+
+        if let Err(err) = std::fs::copy(&tmp_path, &self.path) {
+            let _ = std::fs::remove_file(&tmp_path);
+            if let Ok(reopened) = Connection::open(&self.path) {
+                let _ = Self::configure_and_migrate(&reopened);
+                *conn = reopened;
+            }
+            return Err(format!("Falha ao substituir banco SQLite ativo: {err}"));
+        }
+        let _ = std::fs::remove_file(&tmp_path);
+
+        let new_conn = Connection::open(&self.path)
+            .map_err(|e| format!("Falha ao reabrir banco SQLite importado: {e}"))?;
+        Self::configure_and_migrate(&new_conn)?;
+        *conn = new_conn;
+
+        Ok(backup_info)
+    }
+
+    pub fn list_backups(&self) -> Result<Vec<DbBackupInfo>, String> {
+        let backups_dir = self.backups_dir();
+        if !backups_dir.exists() {
+            return Ok(Vec::new());
+        }
+
+        let entries = std::fs::read_dir(&backups_dir)
+            .map_err(|e| format!("Falha ao listar backups: {e}"))?;
+
+        let mut backups = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_string) else {
+                continue;
+            };
+            if name.starts_with('.') || !name.ends_with(".db") {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            let created_at = meta
+                .modified()
+                .ok()
+                .map(|t| chrono::DateTime::<Utc>::from(t).to_rfc3339())
+                .unwrap_or_else(|| Utc::now().to_rfc3339());
+
+            backups.push(DbBackupInfo {
+                reason: Self::parse_backup_reason(&name),
+                name,
+                path: path.to_string_lossy().to_string(),
+                size_bytes: meta.len(),
+                created_at,
+            });
+        }
+
+        backups.sort_by(|a, b| b.name.cmp(&a.name));
+        Ok(backups)
+    }
+
+    pub fn restore_backup(&self, name: &str) -> Result<Option<DbBackupInfo>, String> {
+        if name.contains('/') || name.contains('\\') || name.contains("..") || !name.ends_with(".db")
+        {
+            return Err("Nome de backup inválido.".to_string());
+        }
+        let backup_path = self.backups_dir().join(name);
+        if !backup_path.is_file() {
+            return Err("Arquivo de backup não encontrado.".to_string());
+        }
+        let bytes = std::fs::read(&backup_path)
+            .map_err(|e| format!("Falha ao ler backup '{name}': {e}"))?;
+        self.import_database_bytes(&bytes, "before-restore")
     }
 }

@@ -67,7 +67,15 @@ pub fn build_router(state: Arc<ServerState>) -> Router {
         .route("/api/db/sync/config", get(get_sync_config).put(put_sync_config))
         .route("/api/db/sync/test", post(test_sync_connection))
         .route("/api/db/sync/now", post(trigger_sync_now))
-        .route("/api/db/sync/status", get(get_sync_status));
+        .route("/api/db/sync/status", get(get_sync_status))
+        .route("/api/db/backups", get(list_db_backups))
+        .route("/api/db/backups/restore", post(restore_db_backup))
+        .route(
+            "/api/db/prelogin/import",
+            post(prelogin_import_db).layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)),
+        )
+        .route("/api/db/prelogin/turso/test", post(prelogin_test_turso))
+        .route("/api/db/prelogin/turso/connect", post(prelogin_connect_turso));
 
     let with_auth = attach_auth_routes(base);
     let with_tests = crate::tests_api::attach_tests_routes(with_auth);
@@ -493,5 +501,134 @@ async fn trigger_sync_now(
             )
         }
         Err(e) => err_response(StatusCode::BAD_GATEWAY, e),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PreloginImportPayload {
+    file_base64: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RestoreBackupPayload {
+    name: String,
+}
+
+async fn prelogin_import_db(
+    State(state): State<Arc<ServerState>>,
+    Json(payload): Json<PreloginImportPayload>,
+) -> impl IntoResponse {
+    use base64::Engine as _;
+
+    let trimmed = payload.file_base64.trim();
+    let raw_b64 = trimmed
+        .split_once(',')
+        .map(|(_, after)| after)
+        .unwrap_or(trimmed);
+
+    let bytes = match base64::engine::general_purpose::STANDARD.decode(raw_b64) {
+        Ok(b) => b,
+        Err(e) => {
+            return err_response(
+                StatusCode::BAD_REQUEST,
+                format!("Falha ao decodificar arquivo .db: {e}"),
+            )
+        }
+    };
+
+    match state.db.import_database_bytes(&bytes, "before-import") {
+        Ok(backup) => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "backup": backup,
+                "message": "Banco SQLite importado com sucesso."
+            })),
+        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
+    }
+}
+
+async fn prelogin_test_turso(Json(payload): Json<TursoTestPayload>) -> impl IntoResponse {
+    let token = payload
+        .auth_token
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or_default();
+
+    match crate::turso_sync::test_connection(&payload.url, token).await {
+        Ok(latency_ms) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "latencyMs": latency_ms })),
+        ),
+        Err(e) => err_response(StatusCode::BAD_GATEWAY, e),
+    }
+}
+
+async fn prelogin_connect_turso(
+    State(state): State<Arc<ServerState>>,
+    Json(payload): Json<TursoTestPayload>,
+) -> impl IntoResponse {
+    if let Err(e) = crate::turso_sync::normalize_turso_http_url(&payload.url) {
+        return err_response(StatusCode::BAD_REQUEST, e);
+    }
+
+    let backup = state.db.create_backup("before-turso-connect").ok().flatten();
+
+    if let Err(e) = crate::turso_sync::save_config(
+        &state.db,
+        true,
+        &payload.url,
+        payload.auth_token.as_deref(),
+    ) {
+        return err_response(StatusCode::INTERNAL_SERVER_ERROR, e);
+    }
+
+    match crate::turso_sync::sync_now(&state.db).await {
+        Ok(res) => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "backup": backup,
+                "syncResult": res
+            })),
+        ),
+        Err(e) => err_response(StatusCode::BAD_GATEWAY, e),
+    }
+}
+
+async fn list_db_backups(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if let Err(err) = require_auth_user(&state, &headers) {
+        return err;
+    }
+    match state.db.list_backups() {
+        Ok(backups) => (StatusCode::OK, Json(json!({ "ok": true, "backups": backups }))),
+        Err(e) => err_response(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+async fn restore_db_backup(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+    Json(payload): Json<RestoreBackupPayload>,
+) -> impl IntoResponse {
+    if let Err(err) = require_auth_user(&state, &headers) {
+        return err;
+    }
+    match state.db.restore_backup(&payload.name) {
+        Ok(backup) => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "backup": backup,
+                "message": "Backup restaurado com sucesso."
+            })),
+        ),
+        Err(e) => err_response(StatusCode::BAD_REQUEST, e),
     }
 }

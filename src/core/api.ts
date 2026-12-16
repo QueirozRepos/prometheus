@@ -106,6 +106,14 @@ export interface TursoSyncResult {
   online: boolean;
 }
 
+export interface DbBackupInfo {
+  name: string;
+  path: string;
+  sizeBytes: number;
+  createdAt: string;
+  reason: string;
+}
+
 export const localApi = {
   resolveBaseUrl: resolveApiBaseUrl,
 
@@ -279,5 +287,60 @@ export const localApi = {
       { method: "POST" }
     );
     return { config: res.config, syncResult: res.syncResult };
+  },
+
+  async preloginImportDb(fileBase64: string): Promise<{ backup: DbBackupInfo | null; message: string }> {
+    const res = await request<{ backup: DbBackupInfo | null; message: string }>(
+      "/api/db/prelogin/import",
+      {
+        method: "POST",
+        body: JSON.stringify({ fileBase64 }),
+      },
+      true
+    );
+    return { backup: res.backup ?? null, message: res.message };
+  },
+
+  async preloginTestTurso(url: string, authToken?: string): Promise<number> {
+    const res = await request<{ latencyMs: number }>(
+      "/api/db/prelogin/turso/test",
+      {
+        method: "POST",
+        body: JSON.stringify({ url, authToken }),
+      },
+      true
+    );
+    return res.latencyMs;
+  },
+
+  async preloginConnectTurso(
+    url: string,
+    authToken?: string
+  ): Promise<{ backup: DbBackupInfo | null; syncResult: TursoSyncResult }> {
+    const res = await request<{ backup: DbBackupInfo | null; syncResult: TursoSyncResult }>(
+      "/api/db/prelogin/turso/connect",
+      {
+        method: "POST",
+        body: JSON.stringify({ url, authToken }),
+      },
+      true
+    );
+    return { backup: res.backup ?? null, syncResult: res.syncResult };
+  },
+
+  async listBackups(): Promise<DbBackupInfo[]> {
+    const res = await request<{ backups: DbBackupInfo[] }>("/api/db/backups");
+    return res.backups ?? [];
+  },
+
+  async restoreBackup(name: string): Promise<{ backup: DbBackupInfo | null; message: string }> {
+    const res = await request<{ backup: DbBackupInfo | null; message: string }>(
+      "/api/db/backups/restore",
+      {
+        method: "POST",
+        body: JSON.stringify({ name }),
+      }
+    );
+    return { backup: res.backup ?? null, message: res.message };
   },
 };

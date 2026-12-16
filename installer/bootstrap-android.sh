@@ -58,6 +58,26 @@ if [ ! -d "$ROOT_DIR/src-tauri/gen/android" ]; then
   npx tauri android init --ci
 fi
 
+# 6.1 Garante permissão de tráfego HTTP local (127.0.0.1) no Android WebView
+node -e '
+  const fs = require("fs");
+  const path = require("path");
+  const xmlDir = "src-tauri/gen/android/app/src/main/res/xml";
+  fs.mkdirSync(xmlDir, { recursive: true });
+  fs.writeFileSync(path.join(xmlDir, "network_security_config.xml"), `<?xml version="1.0" encoding="utf-8"?>\n<network-security-config>\n    <domain-config cleartextTrafficPermitted="true">\n        <domain includeSubdomains="true">127.0.0.1</domain>\n        <domain includeSubdomains="true">localhost</domain>\n        <domain includeSubdomains="true">10.0.2.2</domain>\n    </domain-config>\n</network-security-config>\n`);
+  const manifestPath = "src-tauri/gen/android/app/src/main/AndroidManifest.xml";
+  if (fs.existsSync(manifestPath)) {
+    let manifest = fs.readFileSync(manifestPath, "utf8");
+    if (!manifest.includes("android:usesCleartextTraffic")) {
+      manifest = manifest.replace("<application", "<application\n        android:usesCleartextTraffic=\"true\"");
+    }
+    if (!manifest.includes("android:networkSecurityConfig")) {
+      manifest = manifest.replace("<application", "<application\n        android:networkSecurityConfig=\"@xml/network_security_config\"");
+    }
+    fs.writeFileSync(manifestPath, manifest);
+  }
+'
+
 # 7. Compila APK (ARM64 por padrão; passe --all para universal)
 TARGET_ARG="--target aarch64"
 if [ "${1:-}" = "--all" ]; then

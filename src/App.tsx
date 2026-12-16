@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { AddPluginModal } from "./components/AddPluginModal";
 import { AuthScreen } from "./components/AuthScreen";
 import { GithubPluginsModal } from "./components/GithubPluginsModal";
@@ -24,6 +26,14 @@ import {
   installUpdate,
   type UpdateCheckResult,
 } from "./core/version";
+import {
+  DOCK_PLUGIN_EVENT,
+  detachPluginToWindow,
+  dockPluginToMainWindow,
+  getDetachedPluginIdFromUrl,
+  isCurrentWindowOverMainTabBar,
+  isTauriDesktop,
+} from "./core/window-tabs";
 import { Dashboard } from "./pages/Dashboard";
 
 interface ToastMessage {
@@ -57,6 +67,9 @@ export default function App() {
 
   const [openPluginIds, setOpenPluginIds] = useState<string[]>([]);
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
+  const detachedPluginId = getDetachedPluginIdFromUrl();
+  const canDetachTabs = isTauriDesktop();
+  const dockingInProgressRef = useRef(false);
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [githubModalOpen, setGithubModalOpen] = useState(false);
   const [serverModalOpen, setServerModalOpen] = useState(false);
@@ -93,7 +106,22 @@ export default function App() {
       const url = await localApi.resolveBaseUrl();
       setApiBaseUrl(url);
 
-      const healthData = await localApi.getHealth();
+      let healthData: ServerHealth | null = null;
+      let lastHealthErr: unknown = null;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        try {
+          healthData = await localApi.getHealth();
+          break;
+        } catch (err) {
+          lastHealthErr = err;
+          if (attempt < 4) {
+            await new Promise((r) => setTimeout(r, 300));
+          }
+        }
+      }
+      if (!healthData) {
+        throw lastHealthErr ?? new Error("Não foi possível conectar ao servidor local.");
+      }
       setHealth(healthData);
       setServerError(null);
 
@@ -129,6 +157,18 @@ export default function App() {
 
       const updatedHealth = await localApi.getHealth();
       setHealth(updatedHealth);
+
+      localApi
+        .listBackups()
+        .then((backups) => {
+          if (backups.length > 0) {
+            notify(
+              `${backups.length} backup(s) de banco .db anterior(es) disponível(is) em Status do Servidor.`,
+              "info"
+            );
+          }
+        })
+        .catch(() => {});
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : "Não foi possível conectar ao servidor local.";
@@ -263,6 +303,97 @@ export default function App() {
     setActiveTabId(null);
   }, []);
 
+  const handleReorderTabs = useCallback((fromPluginId: string, toPluginId: string) => {
+    if (fromPluginId === toPluginId) return;
+    setOpenPluginIds((prev) => {
+      const fromIdx = prev.indexOf(fromPluginId);
+      const toIdx = prev.indexOf(toPluginId);
+      if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
+      return next;
+    });
+  }, []);
+
+  const handleDetachTab = useCallback(
+    async (pluginId: string) => {
+      const target = plugins.find((p) => p.id === pluginId);
+      if (!target) return;
+      try {
+        await detachPluginToWindow(target);
+        handleCloseTab(pluginId);
+        notify(`"${target.name}" aberto em nova janela.`, "info");
+      } catch (err) {
+        notify(
+          err instanceof Error ? err.message : "Não foi possível abrir janela destacada.",
+          "error"
+        );
+      }
+    },
+    [plugins, handleCloseTab, notify]
+  );
+
+  // Janela principal: escuta quando uma janela destacada pede para fixar de volta
+  useEffect(() => {
+    if (detachedPluginId || !canDetachTabs) return;
+    let unlisten: (() => void) | null = null;
+    listen<{ pluginId: string }>(DOCK_PLUGIN_EVENT, (event) => {
+      const pluginId = event.payload?.pluginId;
+      if (!pluginId) return;
+      setOpenPluginIds((prev) => (prev.includes(pluginId) ? prev : [...prev, pluginId]));
+      setActiveTabId(pluginId);
+    })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, [detachedPluginId, canDetachTabs]);
+
+  // Janela destacada: detecta quando é arrastada sobre a barra superior da janela principal para fixar de volta
+  useEffect(() => {
+    if (!detachedPluginId || !canDetachTabs) return;
+    let unlistenMoved: (() => void) | null = null;
+    let settleTimer: ReturnType<typeof setTimeout> | null = null;
+    let armed = false;
+    const armTimer = setTimeout(() => {
+      armed = true;
+    }, 800);
+
+    try {
+      const win = getCurrentWebviewWindow();
+      win
+        .onMoved(() => {
+          if (!armed || dockingInProgressRef.current) return;
+          if (settleTimer) clearTimeout(settleTimer);
+          settleTimer = setTimeout(async () => {
+            if (dockingInProgressRef.current) return;
+            const overMain = await isCurrentWindowOverMainTabBar();
+            if (overMain) {
+              dockingInProgressRef.current = true;
+              await dockPluginToMainWindow(detachedPluginId);
+            }
+          }, 350);
+        })
+        .then((fn) => {
+          unlistenMoved = fn;
+        })
+        .catch(() => {});
+    } catch {
+      // ignore outside Tauri
+    }
+
+    return () => {
+      clearTimeout(armTimer);
+      if (settleTimer) clearTimeout(settleTimer);
+      if (unlistenMoved) unlistenMoved();
+    };
+  }, [detachedPluginId, canDetachTabs]);
+
   const handleTogglePin = async (plugin: PluginRecord) => {
     try {
       const updated = await localApi.updatePlugin(plugin.id, { pinned: !plugin.pinned });
@@ -341,6 +472,69 @@ export default function App() {
     );
   }
 
+  if (detachedPluginId) {
+    const detachedPlugin = plugins.find((p) => p.id === detachedPluginId) ?? null;
+
+    return (
+      <div className="prometheus-themed min-h-screen flex flex-col bg-app-bg dark:bg-night-bg text-slate-800 dark:text-slate-100 transition-colors duration-200">
+        <header className="sticky top-0 z-30 h-14 bg-white/95 dark:bg-night-card/95 backdrop-blur-sm border-b border-slate-200 dark:border-night-line px-4 flex items-center justify-between gap-3 shadow-2xs">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img src="/icon.png" alt="Prometheus" className="w-6 h-6 object-contain shrink-0" />
+            <span className="font-semibold text-sm truncate">
+              {detachedPlugin ? detachedPlugin.name : "Janela destacada"}
+            </span>
+            <span className="hidden md:inline text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              • Arraste sobre a barra superior do Prometheus ou clique para fixar de volta
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <wa-button
+              size="s"
+              variant="brand"
+              onClick={() => {
+                dockingInProgressRef.current = true;
+                void dockPluginToMainWindow(detachedPluginId);
+              }}
+            >
+              <wa-icon slot="start" name="thumbtack" />
+              Fixar de volta
+            </wa-button>
+          </div>
+        </header>
+
+        <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+          {loading ? (
+            <div className="flex items-center justify-center py-20 text-sm text-slate-500 gap-2">
+              <wa-spinner />
+              <span>Carregando ferramenta...</span>
+            </div>
+          ) : detachedPlugin ? (
+            <PluginWorkspace
+              plugin={detachedPlugin}
+              apiBaseUrl={apiBaseUrl}
+              theme={resolvedThemeMode}
+              appearance={appearance}
+              onBack={() => {
+                dockingInProgressRef.current = true;
+                void dockPluginToMainWindow(detachedPluginId);
+              }}
+              onCloseTab={() => {
+                void getCurrentWebviewWindow().close();
+              }}
+              onNotify={notify}
+            />
+          ) : (
+            <wa-callout variant="warning">
+              <wa-icon slot="icon" name="triangle-exclamation" />
+              <span className="text-xs">Plugin &ldquo;{detachedPluginId}&rdquo; não encontrado.</span>
+            </wa-callout>
+          )}
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div className="prometheus-themed min-h-screen flex flex-col bg-app-bg dark:bg-night-bg text-slate-800 dark:text-slate-100 transition-colors duration-200">
       <Header
@@ -359,9 +553,12 @@ export default function App() {
       <PluginTabBar
         openPlugins={openPlugins}
         activeTabId={activeTabId}
+        canDetach={canDetachTabs}
         onSelectTab={setActiveTabId}
         onCloseTab={handleCloseTab}
         onCloseAllTabs={handleCloseAllTabs}
+        onReorderTabs={handleReorderTabs}
+        onDetachTab={handleDetachTab}
       />
 
       {serverError && (

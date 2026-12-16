@@ -1,7 +1,15 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Permissões padrão para a janela principal do Prometheus",
-  "windows": ["main"],
-  "permissions": ["core:default"]
+  "description": "Permissões padrão para a janela principal e janelas destacadas do Prometheus",
+  "windows": ["main", "plugin-*"],
+  "permissions": [
+    "core:default",
+    "core:webview:allow-create-webview-window",
+    "core:window:allow-create",
+    "core:window:allow-close",
+    "core:window:allow-set-focus",
+    "core:window:allow-outer-position",
+    "core:window:allow-outer-size"
+  ]
 }
