@@ -249,77 +249,65 @@ pub fn init_auth_and_migrate_schema(conn: &Connection) -> Result<(), String> {
         .optional()
         .map_err(|e| e.to_string())?;
 
-    let Some(owner_id) = first_user_id else {
-        // Banco limpo sem usuários: garante apenas que plugin_kv tenha a coluna user_id
-        if table_exists(conn, "plugin_kv") {
-            let kv_cols = get_table_columns(conn, "plugin_kv");
-            if !kv_cols.iter().any(|c| c == "user_id") {
-                conn.execute_batch(
-                    "
-                    DROP TABLE IF EXISTS plugin_kv;
-                    CREATE TABLE plugin_kv (
-                        user_id TEXT NOT NULL,
-                        plugin_id TEXT NOT NULL,
-                        key TEXT NOT NULL,
-                        value_json TEXT NOT NULL,
-                        updated_at TEXT NOT NULL,
-                        PRIMARY KEY (user_id, plugin_id, key),
-                        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-                        FOREIGN KEY (plugin_id) REFERENCES plugins(id) ON DELETE CASCADE
-                    );
-                    ",
-                )
-                .map_err(|e| format!("Falha ao recriar plugin_kv: {e}"))?;
-            }
-        }
-        return Ok(());
-    };
-
-    let existing_prefs_count: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM user_plugin_prefs WHERE user_id = ?1",
-            params![&owner_id],
-            |r| r.get(0),
-        )
-        .unwrap_or(0);
-
-    if existing_prefs_count == 0 && table_exists(conn, "plugins") {
-        conn.execute(
-            "INSERT OR IGNORE INTO user_plugin_prefs (user_id, plugin_id, enabled, pinned, open_count, last_opened_at)
-             SELECT ?1, id, enabled, pinned, open_count, last_opened_at FROM plugins",
-            params![&owner_id],
-        )
-        .map_err(|e| e.to_string())?;
-
-        conn.execute(
-            "UPDATE plugins SET owner_user_id = ?1 WHERE kind != 'builtin' AND (owner_user_id IS NULL OR owner_user_id = '')",
-            params![&owner_id],
-        )
-        .map_err(|e| e.to_string())?;
-    }
-
-    if table_exists(conn, "app_settings") {
-        let has_user_settings: i64 = conn
+    if let Some(ref owner_id) = first_user_id {
+        let existing_prefs_count: i64 = conn
             .query_row(
-                "SELECT COUNT(*) FROM user_settings WHERE user_id = ?1",
-                params![&owner_id],
+                "SELECT COUNT(*) FROM user_plugin_prefs WHERE user_id = ?1",
+                params![owner_id],
                 |r| r.get(0),
             )
             .unwrap_or(0);
-        if has_user_settings == 0 {
+
+        if existing_prefs_count == 0 && table_exists(conn, "plugins") {
             conn.execute(
-                "INSERT OR IGNORE INTO user_settings (user_id, key, value_json, updated_at)
-                 SELECT ?1, key, value_json, updated_at FROM app_settings",
-                params![&owner_id],
+                "INSERT OR IGNORE INTO user_plugin_prefs (user_id, plugin_id, enabled, pinned, open_count, last_opened_at)
+                 SELECT ?1, id, enabled, pinned, open_count, last_opened_at FROM plugins",
+                params![owner_id],
+            )
+            .map_err(|e| e.to_string())?;
+
+            conn.execute(
+                "UPDATE plugins SET owner_user_id = ?1 WHERE kind != 'builtin' AND (owner_user_id IS NULL OR owner_user_id = '')",
+                params![owner_id],
             )
             .map_err(|e| e.to_string())?;
         }
+
+        if table_exists(conn, "app_settings") {
+            let has_user_settings: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM user_settings WHERE user_id = ?1",
+                    params![owner_id],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            if has_user_settings == 0 {
+                conn.execute(
+                    "INSERT OR IGNORE INTO user_settings (user_id, key, value_json, updated_at)
+                     SELECT ?1, key, value_json, updated_at FROM app_settings",
+                    params![owner_id],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+        }
     }
+
+    let safe_owner = first_user_id
+        .as_deref()
+        .unwrap_or("")
+        .replace('\'', "''");
 
     if table_exists(conn, "plugin_kv") {
         let kv_cols = get_table_columns(conn, "plugin_kv");
         if !kv_cols.iter().any(|c| c == "user_id") {
-            let safe_owner = owner_id.replace('\'', "''");
+            let copy_sql = if first_user_id.is_some() {
+                format!(
+                    "INSERT OR IGNORE INTO plugin_kv (user_id, plugin_id, key, value_json, updated_at)
+                     SELECT '{safe_owner}', plugin_id, key, value_json, updated_at FROM plugin_kv_old;"
+                )
+            } else {
+                String::new()
+            };
             conn.execute_batch(&format!(
                 "
                 PRAGMA foreign_keys = OFF;
@@ -335,8 +323,7 @@ pub fn init_auth_and_migrate_schema(conn: &Connection) -> Result<(), String> {
                     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
                     FOREIGN KEY (plugin_id) REFERENCES plugins(id) ON DELETE CASCADE
                 );
-                INSERT OR IGNORE INTO plugin_kv (user_id, plugin_id, key, value_json, updated_at)
-                SELECT '{safe_owner}', plugin_id, key, value_json, updated_at FROM plugin_kv_old;
+                {copy_sql}
                 DROP TABLE plugin_kv_old;
                 COMMIT;
                 PRAGMA foreign_keys = ON;
@@ -349,7 +336,14 @@ pub fn init_auth_and_migrate_schema(conn: &Connection) -> Result<(), String> {
     if table_exists(conn, "test_projects") {
         let tp_cols = get_table_columns(conn, "test_projects");
         if !tp_cols.iter().any(|c| c == "user_id") {
-            let safe_owner = owner_id.replace('\'', "''");
+            let copy_sql = if first_user_id.is_some() {
+                format!(
+                    "INSERT OR IGNORE INTO test_projects (id, user_id, name, description, icon, is_default, created_at, updated_at)
+                     SELECT id, '{safe_owner}', name, description, icon, is_default, created_at, updated_at FROM test_projects_old;"
+                )
+            } else {
+                String::new()
+            };
             conn.execute_batch(&format!(
                 "
                 PRAGMA foreign_keys = OFF;
@@ -366,8 +360,7 @@ pub fn init_auth_and_migrate_schema(conn: &Connection) -> Result<(), String> {
                     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
                     PRIMARY KEY (id, user_id)
                 );
-                INSERT OR IGNORE INTO test_projects (id, user_id, name, description, icon, is_default, created_at, updated_at)
-                SELECT id, '{safe_owner}', name, description, icon, is_default, created_at, updated_at FROM test_projects_old;
+                {copy_sql}
                 DROP TABLE test_projects_old;
                 COMMIT;
                 PRAGMA foreign_keys = ON;
@@ -380,7 +373,14 @@ pub fn init_auth_and_migrate_schema(conn: &Connection) -> Result<(), String> {
     if table_exists(conn, "api_credentials") {
         let cred_cols = get_table_columns(conn, "api_credentials");
         if !cred_cols.iter().any(|c| c == "user_id") {
-            let safe_owner = owner_id.replace('\'', "''");
+            let copy_sql = if first_user_id.is_some() {
+                format!(
+                    "INSERT INTO api_credentials (id, user_id, var_name, key_value, description, project_id, created_at, updated_at)
+                     SELECT id, '{safe_owner}', var_name, key_value, description, project_id, created_at, updated_at FROM api_credentials_old;"
+                )
+            } else {
+                String::new()
+            };
             conn.execute_batch(&format!(
                 "
                 PRAGMA foreign_keys = OFF;
@@ -397,8 +397,7 @@ pub fn init_auth_and_migrate_schema(conn: &Connection) -> Result<(), String> {
                     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
                     UNIQUE (user_id, var_name)
                 );
-                INSERT INTO api_credentials (id, user_id, var_name, key_value, description, project_id, created_at, updated_at)
-                SELECT id, '{safe_owner}', var_name, key_value, description, project_id, created_at, updated_at FROM api_credentials_old;
+                {copy_sql}
                 DROP TABLE api_credentials_old;
                 CREATE INDEX IF NOT EXISTS idx_api_credentials_var ON api_credentials(user_id, var_name);
                 COMMIT;
@@ -409,7 +408,6 @@ pub fn init_auth_and_migrate_schema(conn: &Connection) -> Result<(), String> {
         }
     }
 
-    let safe_owner = owner_id.replace('\'', "''");
     let default_user_col = format!("TEXT NOT NULL DEFAULT '{safe_owner}'");
     ensure_column(conn, "test_environments", "user_id", &default_user_col)?;
     ensure_column(conn, "test_modules", "user_id", &default_user_col)?;

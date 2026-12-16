@@ -117,55 +117,35 @@ export function initAuthAndMigrateSchema(db) {
     .prepare(`SELECT id FROM users ORDER BY created_at ASC LIMIT 1`)
     .get();
 
-  if (!firstUser) {
-    if (tableExists(db, "plugin_kv")) {
-      const kvCols = getTableColumns(db, "plugin_kv");
-      if (!kvCols.includes("user_id")) {
-        db.exec(`
-          DROP TABLE IF EXISTS plugin_kv;
-          CREATE TABLE plugin_kv (
-            user_id TEXT NOT NULL,
-            plugin_id TEXT NOT NULL,
-            key TEXT NOT NULL,
-            value_json TEXT NOT NULL,
-            updated_at TEXT NOT NULL,
-            PRIMARY KEY (user_id, plugin_id, key),
-            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-            FOREIGN KEY (plugin_id) REFERENCES plugins(id) ON DELETE CASCADE
-          );
-        `);
-      }
-    }
-    return;
-  }
-
-  const ownerId = firstUser.id;
+  const ownerId = firstUser ? firstUser.id : "";
 
   // Copia preferências iniciais para o usuário principal se ainda não tiver prefs
-  const existingPrefsCount = Number(
-    db.prepare(`SELECT COUNT(*) as c FROM user_plugin_prefs WHERE user_id = ?`).get(ownerId).c || 0
-  );
-  if (existingPrefsCount === 0 && tableExists(db, "plugins")) {
-    db.prepare(
-      `INSERT OR IGNORE INTO user_plugin_prefs (user_id, plugin_id, enabled, pinned, open_count, last_opened_at)
-       SELECT ?, id, enabled, pinned, open_count, last_opened_at FROM plugins`
-    ).run(ownerId);
-    // Plugins não-builtin existentes passam a pertencer ao usuário principal
-    db.prepare(
-      `UPDATE plugins SET owner_user_id = ? WHERE kind != 'builtin' AND (owner_user_id IS NULL OR owner_user_id = '')`
-    ).run(ownerId);
-  }
-
-  // 3. Migra app_settings -> user_settings para o usuário principal
-  if (tableExists(db, "app_settings")) {
-    const hasUserSettings = Number(
-      db.prepare(`SELECT COUNT(*) as c FROM user_settings WHERE user_id = ?`).get(ownerId).c || 0
+  if (firstUser) {
+    const existingPrefsCount = Number(
+      db.prepare(`SELECT COUNT(*) as c FROM user_plugin_prefs WHERE user_id = ?`).get(ownerId).c || 0
     );
-    if (hasUserSettings === 0) {
+    if (existingPrefsCount === 0 && tableExists(db, "plugins")) {
       db.prepare(
-        `INSERT OR IGNORE INTO user_settings (user_id, key, value_json, updated_at)
-         SELECT ?, key, value_json, updated_at FROM app_settings`
+        `INSERT OR IGNORE INTO user_plugin_prefs (user_id, plugin_id, enabled, pinned, open_count, last_opened_at)
+         SELECT ?, id, enabled, pinned, open_count, last_opened_at FROM plugins`
       ).run(ownerId);
+      // Plugins não-builtin existentes passam a pertencer ao usuário principal
+      db.prepare(
+        `UPDATE plugins SET owner_user_id = ? WHERE kind != 'builtin' AND (owner_user_id IS NULL OR owner_user_id = '')`
+      ).run(ownerId);
+    }
+
+    // 3. Migra app_settings -> user_settings para o usuário principal
+    if (tableExists(db, "app_settings")) {
+      const hasUserSettings = Number(
+        db.prepare(`SELECT COUNT(*) as c FROM user_settings WHERE user_id = ?`).get(ownerId).c || 0
+      );
+      if (hasUserSettings === 0) {
+        db.prepare(
+          `INSERT OR IGNORE INTO user_settings (user_id, key, value_json, updated_at)
+           SELECT ?, key, value_json, updated_at FROM app_settings`
+        ).run(ownerId);
+      }
     }
   }
 

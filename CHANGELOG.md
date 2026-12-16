@@ -4,6 +4,11 @@ Todas as alterações notáveis deste projeto serão documentadas neste arquivo.
 
 ## [Unreleased]
 
+## [1.6.2] - 2026-12-16
+
+### Fixed
+- Corrigida a migração inicial de schema em bancos vazios (`src-tauri/src/auth.rs` e `dev-server/auth.mjs`) para garantir a criação da coluna `user_id` em `test_projects`, `api_credentials`, `test_environments`, `test_modules`, `test_runs`, `tasks` e `checklist_templates` mesmo quando o banco inicia com 0 usuários, corrigindo o erro `table test_projects has no column named user_id` ao conectar ao Turso pela tela de login.
+
 ## [1.6.1] - 2026-12-16
 
 ### Changed
