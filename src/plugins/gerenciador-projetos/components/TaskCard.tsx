@@ -184,7 +184,7 @@ export function TaskCard({
         isSubtask
           ? "rounded-lg bg-slate-50/80 dark:bg-night-card2/75 border border-slate-200 dark:border-night-line"
           : "rounded-xl bg-white dark:bg-night-card border border-slate-200 dark:border-night-line shadow-xs"
-      } ${isCollapsed ? (isSubtask ? "px-3 py-1.5" : "px-4 py-2") : isSubtask ? "p-3" : "p-4"} ${
+      } ${isCollapsed ? (isSubtask ? "px-2.5 sm:px-3 py-2" : "px-3 sm:px-4 py-2") : isSubtask ? "p-2.5 sm:p-3" : "p-3 sm:p-4"} ${
         isDraggingThis ? "opacity-45 border-dashed border-brand" : ""
       } ${dropPosition === "above" ? "border-t-[3px] border-t-brand -translate-y-0.5" : ""} ${
         dropPosition === "below" ? "border-b-[3px] border-b-brand translate-y-0.5" : ""
@@ -194,9 +194,9 @@ export function TaskCard({
         borderLeftColor: borderColor,
       }}
     >
-      {/* Linha principal */}
-      <div className="flex items-center justify-between gap-2 min-h-8">
-        <div className="flex items-center gap-2 flex-1 min-w-0">
+      {/* Linha principal (no celular: título em cima com largura total e ações abaixo) */}
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2 min-h-8">
+        <div className="flex items-start md:items-center gap-2 flex-1 min-w-0">
           {!isFiltered && (
             <div
               onMouseDown={() => setCanDrag(true)}
@@ -213,67 +213,71 @@ export function TaskCard({
 
           <div
             onClick={() => onToggleCollapse(task.id)}
-            className="flex items-center gap-2 flex-1 min-w-0 cursor-pointer select-none"
+            className="flex items-start md:items-center gap-2 flex-1 min-w-0 cursor-pointer select-none flex-wrap md:flex-nowrap"
           >
-            <span
-              className="w-3 h-3 rounded-full shrink-0"
-              style={{ backgroundColor: borderColor }}
-            />
-            {task.isProject ? (
-              <Folder className="w-4 h-4 shrink-0 text-slate-600 dark:text-slate-300" />
-            ) : (
-              <ListChecks className="w-4 h-4 shrink-0 text-slate-500 dark:text-slate-400" />
-            )}
-
-            <span
-              className={`font-semibold text-sm truncate ${
-                isDone
-                  ? "line-through text-slate-400 dark:text-slate-500"
-                  : "text-slate-800 dark:text-slate-100"
-              }`}
-              title={task.title}
-            >
-              {task.title}
-            </span>
-
-            {task.isProject && (
-              <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded prometheus-btn-primary shrink-0">
-                Projeto
-              </span>
-            )}
-
-            {totalSubs > 0 && (
+            <div className="flex items-center gap-2 min-w-0 flex-1">
               <span
-                className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-night-card2 text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-night-line shrink-0"
-                title={
-                  showCompleted
-                    ? `${totalSubs} item(ns) aninhado(s)`
-                    : `${visibleSubsCount} ativo(s)${hiddenSubsCount > 0 ? ` (${hiddenSubsCount} finalizado(s) oculto(s))` : ""}`
-                }
-              >
-                <GitBranch className="w-2.5 h-2.5" />
-                {showCompleted
-                  ? totalSubs
-                  : hiddenSubsCount > 0
-                    ? `${visibleSubsCount}/${totalSubs}`
-                    : visibleSubsCount}
-              </span>
-            )}
+                className="w-3 h-3 rounded-full shrink-0"
+                style={{ backgroundColor: borderColor }}
+              />
+              {task.isProject ? (
+                <Folder className="w-4 h-4 shrink-0 text-slate-600 dark:text-slate-300" />
+              ) : (
+                <ListChecks className="w-4 h-4 shrink-0 text-slate-500 dark:text-slate-400" />
+              )}
 
-            {hasChecklist && (
               <span
-                className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-night-card2 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-night-line shrink-0"
-                title={`Checklist: ${summary.completed}/${summary.total} passos (${summary.percent}%)`}
+                className={`font-semibold text-sm break-words md:truncate ${
+                  isDone
+                    ? "line-through text-slate-400 dark:text-slate-500"
+                    : "text-slate-800 dark:text-slate-100"
+                }`}
+                title={task.title}
               >
-                <ClipboardCheck className="w-2.5 h-2.5 text-brand" />
-                {summary.completed}/{summary.total}
+                {task.title}
               </span>
-            )}
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {task.isProject && (
+                <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded prometheus-btn-primary shrink-0">
+                  Projeto
+                </span>
+              )}
+
+              {totalSubs > 0 && (
+                <span
+                  className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-night-card2 text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-night-line shrink-0"
+                  title={
+                    showCompleted
+                      ? `${totalSubs} item(ns) aninhado(s)`
+                      : `${visibleSubsCount} ativo(s)${hiddenSubsCount > 0 ? ` (${hiddenSubsCount} finalizado(s) oculto(s))` : ""}`
+                  }
+                >
+                  <GitBranch className="w-2.5 h-2.5" />
+                  {showCompleted
+                    ? totalSubs
+                    : hiddenSubsCount > 0
+                      ? `${visibleSubsCount}/${totalSubs}`
+                      : visibleSubsCount}
+                </span>
+              )}
+
+              {hasChecklist && (
+                <span
+                  className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-night-card2 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-night-line shrink-0"
+                  title={`Checklist: ${summary.completed}/${summary.total} passos (${summary.percent}%)`}
+                >
+                  <ClipboardCheck className="w-2.5 h-2.5 text-brand" />
+                  {summary.completed}/{summary.total}
+                </span>
+              )}
+            </div>
           </div>
         </div>
 
         {/* Barra de ações */}
-        <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
+        <div className="flex items-center gap-1.5 md:gap-1 shrink-0 flex-wrap justify-start md:justify-end pt-1.5 md:pt-0 border-t border-slate-100/80 dark:border-night-line/60 md:border-0">
           {!isFiltered && (
             <>
               <button
@@ -445,7 +449,7 @@ export function TaskCard({
 
           {/* Subtarefas recursivas */}
           {visibleSubtasks.length > 0 && (
-            <div className="mt-3 ml-3 sm:ml-5 pl-3 border-l-2 border-slate-200 dark:border-night-line space-y-2">
+            <div className="mt-3 ml-1.5 sm:ml-5 pl-2 sm:pl-3 border-l-2 border-slate-200 dark:border-night-line space-y-2">
               {visibleSubtasks.map((sub) => (
                 <TaskCard
                   key={sub.id}

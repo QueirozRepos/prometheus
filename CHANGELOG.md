@@ -4,6 +4,11 @@ Todas as alterações notáveis deste projeto serão documentadas neste arquivo.
 
 ## [Unreleased]
 
+## [1.6.3] - 2026-12-17
+
+### Changed
+- Melhorada a visualização mobile no **Gerenciador de Projetos** (`src/plugins/gerenciador-projetos/components/TaskCard.tsx`): no celular, o título do projeto/tarefa agora ocupa toda a largura em destaque com quebra de linha, e os botões de ação são posicionados logo abaixo do título.
+
 ## [1.6.2] - 2026-12-16
 
 ### Fixed
